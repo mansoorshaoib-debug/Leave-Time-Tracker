@@ -1244,12 +1244,13 @@ function sumPanel(t, admin){
 }
 
 /* Break aur Namaz — alag saaf boxes */
-function breakNamaz(brk, namaz, days, single, grace){
+function breakNamaz(brk, namaz, days, single, grace, offDay){
   const avg = v => !single && days ? `<small class="bn-sub">avg ${fmtMin(v / days)} / day</small>` : "";
   const over = !single ? ""
+    : offDay ? `<small class="bn-sub">Off day — break rule does not apply</small>`
     // grace sirf tab jab server ne di ho (wapsi 1h 10m ke andar, clock minute se) — warna poora break kat-ta hai
-    : brk > ATT.ALLOWED_BREAK && grace >= 1 ? `<small class="bn-sub">counted as ${fmtMin(ATT.ALLOWED_BREAK)} (${ATT.GRACE}m grace)</small>`
-    : brk > ATT.ALLOWED_BREAK ? `<small class="bn-sub neg">${fmtMin(brk - ATT.ALLOWED_BREAK)} over ${fmtMin(ATT.ALLOWED_BREAK)} allowed — no grace (back after ${fmtMin(ATT.ALLOWED_BREAK + ATT.GRACE)})</small>`
+    : brk > ATT.ALLOWED_BREAK && grace >= 1 ? `<small class="bn-sub">counted as ${fmtMin(ATT.ALLOWED_BREAK)} (${ATT.GRACE}m grace — back within ${fmtMin(ATT.ALLOWED_BREAK + ATT.GRACE)} by the Slack clock)</small>`
+    : brk > ATT.ALLOWED_BREAK ? `<small class="bn-sub neg">${fmtMin(brk - ATT.ALLOWED_BREAK)} over ${fmtMin(ATT.ALLOWED_BREAK)} allowed — no grace (not back within ${fmtMin(ATT.ALLOWED_BREAK + ATT.GRACE)} by the Slack clock)</small>`
     : `<small class="bn-sub">${fmtMin(ATT.ALLOWED_BREAK)} allowed</small>`;
   return `
     <div class="bn2">
@@ -1343,7 +1344,7 @@ function progressRing(pct, color, centerTop, centerSub){
 /* Break ki line: 1h allowed + (agar grace se zyada) extra break alag saaf line mein */
 function breakRows(t, rows, label){
   if(!t.brk) return;
-  const extra = !(t.breakGrace >= 1) && t.brk >= ATT.ALLOWED_BREAK + 1 ? t.brk - ATT.ALLOWED_BREAK : 0;
+  const extra = t.required > 0 && !(t.breakGrace >= 1) && t.brk >= ATT.ALLOWED_BREAK + 1 ? t.brk - ATT.ALLOWED_BREAK : 0;   // off din: break ka rule nahi
   if(extra >= 1){
     rows.push(`<div><span>${label} allowed (${fmtMin(ATT.ALLOWED_BREAK)}) — not counted</span><b>−${fmtMin(ATT.ALLOWED_BREAK)}</b></div>`);
     rows.push(`<div><span>Extra break (not back within ${fmtMin(ATT.ALLOWED_BREAK + ATT.GRACE)}) — also not counted</span><b class="neg">−${fmtMin(extra)}</b></div>`);
@@ -1370,6 +1371,7 @@ function dayCalc(t){
     const grace = Math.round(t.startGrace || 0) + Math.round(t.breakGrace || 0);
     const away = span + grace - Math.round(t.work) - Math.round(t.brk) - (ATT.NAMAZ_COUNTS_AS_WORK ? 0 : Math.round(t.namaz));
     if(away >= 3) rows.push(`<div><span>Other time checked out</span><b>−${fmtMin(away)}</b></div>`);
+    else if(away) rows.push(`<div><span>Seconds rounding<br><small>older days were counted to the second</small></span><b>${away > 0 ? "−" : "+"}${fmtMin(Math.abs(away))}</b></div>`);   // purane (locked) din seconds se gine gaye the
   } else if(t.kind === "live"){
     rows.push(`<div><span>Checked in at</span><b>${esc(t.firstIn || "—")}</b></div>`);
     breakRows(t, rows, "Break so far");
@@ -1445,7 +1447,7 @@ function mountDaily(m, el){
             <div><small>${t.final ? (t.net < 0 ? "Short" : "Overtime") : live ? (liveNet < 0 ? "Short so far" : "Overtime so far") : "Overtime"}</small><b class="${t.preStart ? "muted" : tone(t.final ? t.net : live ? liveNet : 0)}">${t.final ? (t.preStart ? "Not counted" : t.net ? signed(t.net) : "0m") : live ? (liveNet ? signed(liveNet) : "0m") : "—"}</b></div>
           </div>
         </div>
-        ${t.r ? breakNamaz(t.brk, t.namaz, 1, true, t.breakGrace) : ""}
+        ${t.r ? breakNamaz(t.brk, t.namaz, 1, true, t.breakGrace, t.final && !(t.required > 0)) : ""}
       </div>
       <div class="sub-h">How this day was calculated</div>
       ${dayCalc(t)}`;
