@@ -501,7 +501,7 @@ function backToList(){
 /* Aaj ka haal ek chhoti chip mein */
 function todayInfo(m){
   const t = m.todayDay;
-  const late = t.late === "Y" ? " · Late" : t.late === "Informed" ? " · Late (informed)" : "";
+  const late = t.late === "Y" ? " · Late" : t.late === "Informed" ? " · Late (informed)" : t.late === "Approved" ? " · Late (approved)" : "";
   if(t.kind === "live"){
     const s = t.liveStatus || "Working";
     const cls = /break|namaz/i.test(s) ? "warn" : /half/i.test(s) ? "info" : "ok";
@@ -510,7 +510,7 @@ function todayInfo(m){
   if(t.final) return { text: `Checked out${t.lastOut ? " · " + t.lastOut : ""}${late}`, cls: "info", key: "out" };
   if(t.kind === "leave") return { text: "On leave", cls: "mute", key: "leave" };
   if(t.kind === "off") return { text: t.holiday ? "Holiday · " + t.holiday : "Weekly off", cls: "mute", key: "off" };
-  if(t.kind === "notyet") return { text: "Not checked in" + (t.late === "Informed" ? " · Late (informed)" : ""), cls: "bad", key: "notin" };
+  if(t.kind === "notyet") return { text: "Not checked in" + (t.late === "Informed" ? " · Late (informed)" : t.late === "Approved" ? " · Late (approved)" : ""), cls: "bad", key: "notin" };
   return { text: "No record", cls: "mute", key: "notin" };
 }
 const chip = i => `<span class="chip ${i.cls}"><i></i>${esc(i.text)}</span>`;
@@ -1120,7 +1120,7 @@ function makeDay(d, r, leave, flags){
   if(day.kind === "live" || day.kind === "notyet"){
     const diff = day.work - day.required;
     // "Late" likha (mahine ke pehle 3): aaj 1h tak kam kaam bhi chalega — din khatam hone par short se katega
-    const canRelief = !day.halfDay && day.late === "Informed" && day.lateNo && day.lateNo <= ATT.LATE_RELIEF_PER_MONTH;
+    const canRelief = !day.halfDay && (day.late === "Approved" || (day.late === "Informed" && day.lateNo && day.lateNo <= ATT.LATE_RELIEF_PER_MONTH));   // Approved = #absence late arrival (exam): hamesha
     day.liveRelief = canRelief ? Math.min(ATT.LATE_RELIEF, day.lateBy || 0) : 0;   // jitna late, utna (max 1h) — poora din fixed
     day.remaining = Math.max(-diff - day.liveRelief, 0); day.extraNow = Math.max(diff + day.liveRelief, 0);   // relief ghanton mein judta hai
   }
@@ -1310,6 +1310,7 @@ function dayRow(day, opts = {}){
     if(day.kind === "incomplete") sub += ` · <span class="neg">Not counted</span>`;
     if(day.halfDay) sub += ` · <span class="pos">Half day — worked ${fmtMin(day.work)}</span>`;
     if(day.late === "Y") sub += ` · <span class="neg">Late</span>`;
+    if(day.late === "Approved") sub += ` · <span class="muted">Late (approved in #absence)</span>`;
     if(day.late === "Informed") sub += ` · <span class="muted">Late (informed${day.lateNo ? (day.lateNo <= ATT.LATE_RELIEF_PER_MONTH ? ` ${day.lateNo}/${ATT.LATE_RELIEF_PER_MONTH}` : ` · ${ordinal(day.lateNo)}, no relief`) : ""})</span>`;
     const lr = day.final ? day.lateRelief : day.liveRelief;
     if(lr >= 1) sub += ` · <span class="pos">Late relief +${fmtMin(lr)}</span>`;
@@ -1386,7 +1387,7 @@ function dayCalc(t){
   if(t.breakGrace >= 1) rows.push(`<div><span>Break grace: ${fmtMin(t.brk)} break counted as ${fmtMin(ATT.ALLOWED_BREAK)}</span><b class="pos">+${fmtMin(t.breakGrace)}</b></div>`);
   rows.push(`<div class="hl"><span>Worked${t.kind === "live" ? " so far" : ""}${t.namaz && ATT.NAMAZ_COUNTS_AS_WORK ? `<br><small>includes namaz ${fmtMin(t.namaz)}</small>` : ""}</span><b>${fmtMin(t.work)}</b></div>`);
   rows.push(`<div><span>Required${t.off ? (t.holiday ? " (holiday — " + esc(t.holiday) + ")" : " (Sunday — weekly off)") : ""}</span><b>−${fmtMin(t.required)}</b></div>`);
-  if(t.lateRelief >= 1) rows.push(`<div><span>Late relief — posted "Late" (${t.lateNo} of ${ATT.LATE_RELIEF_PER_MONTH} this month)<br><small>Arrived ${fmtMin(t.lateBy)} late · added to hours (max ${fmtMin(ATT.LATE_RELIEF)})</small></span><b class="pos">+${fmtMin(t.lateRelief)}</b></div>`);
+  if(t.lateRelief >= 1) rows.push(`<div><span>Late relief — ${t.late === "Approved" ? "approved late arrival (#absence, not counted in the 3)" : `posted "Late" (${t.lateNo} of ${ATT.LATE_RELIEF_PER_MONTH} this month)`}<br><small>Arrived ${fmtMin(t.lateBy)} late · added to hours (max ${fmtMin(ATT.LATE_RELIEF)})</small></span><b class="pos">+${fmtMin(t.lateRelief)}</b></div>`);
   else if(t.lateNo > ATT.LATE_RELIEF_PER_MONTH && t.final) rows.push(`<div><span>Posted "Late" — ${ordinal(t.lateNo)} time this month<br><small>Only ${ATT.LATE_RELIEF_PER_MONTH} late reliefs per month</small></span><b class="muted">No relief</b></div>`);
   let end, note = "";
   if(t.final && t.preStart){
@@ -1403,7 +1404,7 @@ function dayCalc(t){
     end = `<div class="hl"><span>Half day</span><b>Checked out</b></div>`;
     note = "Checked out as half day. Short time will not be counted for today.";
   } else if(t.kind === "live"){
-    if(t.liveRelief >= 1) rows.push(`<div><span>Late relief — posted "Late" (${t.lateNo} of ${ATT.LATE_RELIEF_PER_MONTH} this month)<br><small>Arrived ${fmtMin(t.lateBy)} late · added to hours (max ${fmtMin(ATT.LATE_RELIEF)})</small></span><b class="pos">+${fmtMin(t.liveRelief)}</b></div>`);
+    if(t.liveRelief >= 1) rows.push(`<div><span>Late relief — ${t.late === "Approved" ? "approved late arrival (#absence, not counted in the 3)" : `posted "Late" (${t.lateNo} of ${ATT.LATE_RELIEF_PER_MONTH} this month)`}<br><small>Arrived ${fmtMin(t.lateBy)} late · added to hours (max ${fmtMin(ATT.LATE_RELIEF)})</small></span><b class="pos">+${fmtMin(t.liveRelief)}</b></div>`);
     // Late aaye: agar normal waqt par (start + 8h) check out karein to din ka nateeja kya hoga — seedha dikhao
     if(t.lateBy >= 1 && t.firstIn && t.required > 0){
       const mt = String(t.firstIn).match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
