@@ -1104,6 +1104,7 @@ function makeDay(d, r, leave, flags){
     } else if(flags.today){
       day.kind = "live"; day.halfDay = !!r.halfDay;
       day.liveStatus = LIVE_TEXT[r.status] || r.status || "In progress";
+      day.workingNow = !!(r.openSince && r.status === "Working now");
       if(r.openSince && r.status === "Working now"){
         const extra = (Date.now() - r.openSince) / 60000;            // abhi chal raha session
         if(extra > 0 && extra < ATT.LIVE_MAX_MIN) day.work += extra;
@@ -1403,6 +1404,19 @@ function dayCalc(t){
     note = "Checked out as half day. Short time will not be counted for today.";
   } else if(t.kind === "live"){
     if(t.liveRelief >= 1) rows.push(`<div><span>Late relief — posted "Late" (${t.lateNo} of ${ATT.LATE_RELIEF_PER_MONTH} this month)<br><small>Arrived ${fmtMin(t.lateBy)} late · added to hours (max ${fmtMin(ATT.LATE_RELIEF)})</small></span><b class="pos">+${fmtMin(t.liveRelief)}</b></div>`);
+    // Late aaye: agar normal waqt par (start + 8h) check out karein to din ka nateeja kya hoga — seedha dikhao
+    if(t.lateBy >= 1 && t.firstIn && t.required > 0){
+      const mt = String(t.firstIn).match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+      if(mt){
+        const fi = new Date(); fi.setHours((+mt[1] % 12) + (/pm/i.test(mt[3]) ? 12 : 0), +mt[2], 0, 0);
+        const endMs = fi.getTime() + (t.required - t.lateBy) * 60000, nowMs = Date.now();
+        if(endMs > nowMs){
+          const proj = Math.round(t.work + (t.workingNow ? (endMs - nowMs) / 60000 : 0) + (t.liveRelief || 0) - t.required);
+          const endTxt = new Date(endMs).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+          rows.push(`<div><span>If you check out at ${endTxt}<br><small>your normal end time (start + ${fmtMin(t.required)})</small></span><b class="${tone(proj)}">${proj < 0 ? "Short " + fmtMin(-proj) : proj > 0 ? "+" + fmtMin(proj) : "On target"}</b></div>`);
+        }
+      }
+    }
     end = `<div class="hl"><span>${t.remaining ? "Still needed today" : t.extraNow >= 1 ? `Extra so far${t.liveRelief >= 1 ? " (incl. late relief)" : ""}` : t.liveRelief >= 1 ? "Done for today (with late relief)" : "Extra so far"}</span><b class="${t.remaining ? "" : "pos"}">${t.remaining ? fmtMin(t.remaining) : t.extraNow >= 1 || !(t.liveRelief >= 1) ? "+" + fmtMin(t.extraNow) : "✓"}</b></div>`;
     note = "Today is still running. Overtime is added after the day ends.";
   } else {
@@ -1444,7 +1458,7 @@ function mountDaily(m, el){
             <div><small>Check in</small><b>${esc(t.firstIn || "—")}</b></div>
             <div><small>Last check-out</small><b>${esc(t.lastOut || "—")}</b></div>
             <div><small>Required</small><b>${t.r || t.kind === "notyet" ? (req ? fmtMin(req) : "0h (" + zeroLabel(t) + ")") : "—"}${rel >= 1 ? ` <span class="pos rel">+${fmtMin(rel)} late relief</span>` : ""}</b></div>
-            <div><small>${t.final ? (t.net < 0 ? "Short" : "Overtime") : live ? (liveNet < 0 ? "Short so far" : "Overtime so far") : "Overtime"}</small><b class="${t.preStart ? "muted" : tone(t.final ? t.net : live ? liveNet : 0)}">${t.final ? (t.preStart ? "Not counted" : t.net ? signed(t.net) : "0m") : live ? (liveNet ? signed(liveNet) : "0m") : "—"}</b></div>
+            <div><small>${t.final ? (t.net < 0 ? "Short" : "Overtime") : live ? (liveNet < 0 ? "Still to work today" : "Overtime so far") : "Overtime"}</small><b class="${t.preStart ? "muted" : live && !t.final && liveNet < 0 ? "" : tone(t.final ? t.net : live ? liveNet : 0)}">${t.final ? (t.preStart ? "Not counted" : t.net ? signed(t.net) : "0m") : live ? (liveNet < 0 ? fmtMin(-liveNet) : liveNet ? signed(liveNet) : "0m") : "—"}</b></div>
           </div>
         </div>
         ${t.r ? breakNamaz(t.brk, t.namaz, 1, true, t.breakGrace, t.final && !(t.required > 0)) : ""}
