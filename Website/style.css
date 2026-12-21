@@ -1514,3 +1514,30 @@ button.primary{background:linear-gradient(135deg,#6b5cff,#3f6dff); box-shadow:0 
 /* leaves used donut: hamesha ghoome (hover par nahi rukta) */
 .donut:hover .spin, .donut:hover .unspin{animation-play-state:running !important;}
 @media (prefers-reduced-motion:reduce){ .hx-sky .au, .hx-sky i, .hx-scan, .hx-att .lflow{animation:none !important;} }
+/* =========================================================
+   SPEED: GPU par halki animations (blur / backdrop har frame dobara na bane)
+   ========================================================= */
+.blob{filter:none !important; will-change:transform;}            /* radial-gradient pehle se naram hai */
+.card.admin, .card.admin .side, .hx-card, .hx-top .search, .hx-date{backdrop-filter:none !important; -webkit-backdrop-filter:none !important;}
+.card.admin{background:linear-gradient(160deg, rgba(14,20,48,.78), rgba(8,12,32,.72)) !important;}
+.hx-sky .au{filter:none; mix-blend-mode:normal; background:radial-gradient(circle, var(--auc) 0%, transparent 62%) !important; opacity:.32; will-change:transform;}
+.hx-sky .a1{--auc:#5a2bd8;} .hx-sky .a2{--auc:#1f6fff;} .hx-sky .a3{--auc:#b23dff;}
+.hx-sky i{will-change:transform, opacity; box-shadow:none;}
+.hx-sky i:nth-child(n+22){display:none;}
+.hx-bg svg{will-change:transform; animation:hxDrift 12s ease-in-out infinite alternate; transform-origin:70% 40%;}
+.hx-bg .w1, .hx-bg .w2{animation:none !important;}
+.hx-bg path + path{animation:none !important; stroke-dasharray:none;}
+/* SVG ke andar filter har frame mehnga hai: hata diye, roshni stroke se */
+.hx-spark .ln, .hx-att .lp, .hx-att .lflow, .hx-att .hx-run, .hx-donut{filter:none !important;}
+.hx-att .lp{stroke-width:3;}
+.hx-att .hx-run{fill:#fff; stroke:rgba(56,168,255,.45); stroke-width:6;}
+.hx-ot .hxb{animation:dGrowY .9s cubic-bezier(.2,.8,.2,1) both, hxBarFade 3.6s ease-in-out infinite !important;}
+@keyframes hxBarFade{0%,70%,100%{opacity:1} 35%{opacity:.55}}
+.hx-ot .hxb:hover{filter:none; opacity:.75;}
+/* KPI kinara: ghoomta conic (har frame paint) ki jagah halki chamak jo sirf transform se chalti hai */
+.hx-kpi::before{animation:none !important; background:none !important;}
+.hx-kpi::after{background:linear-gradient(110deg, transparent 40%, rgba(255,255,255,.1) 50%, transparent 60%) !important; background-size:auto !important;
+  inset:0 -60%; animation:hxSheenT 6s ease-in-out 1.5s infinite !important; will-change:transform;}
+@keyframes hxSheenT{0%{transform:translateX(-45%)} 50%,100%{transform:translateX(45%)}}
+.shell.hx .side button.on{animation:none !important;}
+.widget::after{will-change:background-position;}
