@@ -675,9 +675,70 @@ function reqPanel(c){
     ${why ? `<p class="pnote">Less hours counted because: <b class="neg">${esc(why)}</b>.</p>` : ""}`;
 }
 
-/* ---------- Home: sab employees ----------
-   Upar: aaj ka haal + jin requests ka faisla baqi hai
-   Tabs: Team (aaj / overtime / mahina / loan) · Leaves (saal ka hisaab + aane wali chuttiyan) · Fired */
+/* ---------- Home: sab employees (HRPro style dashboard) ----------
+   Sidebar (icons) · upar search + bell · Welcome + date · 4 KPI cards (sparkline) ·
+   Attendance analytics (30 din) · Overtime trend (30 din) · Team activity · Team statistics ·
+   neeche: leaves used (ghoomta donut, naam ke sath) · overtime by person · waiting · agle saal */
+const HXI = {
+  dash: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.3 3.3a1 1 0 0 1 1.4 0l8 7.4A1 1 0 0 1 20 12.4h-1V20a1 1 0 0 1-1 1h-4v-5h-4v5H6a1 1 0 0 1-1-1v-7.6H4a1 1 0 0 1-.7-1.7z"/></svg>`,
+  req: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M8 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"/><path d="M8.5 13.5l2.2 2.2 4.8-4.8"/></svg>`,
+  leave: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg>`,
+  team: `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="8" r="3.6"/><path d="M2 19.5C2 15.9 5.1 13.5 9 13.5s7 2.4 7 6v.5H2z"/><circle cx="17" cy="9" r="2.8" opacity=".75"/><path d="M17.5 13.6c2.7.3 4.5 2.2 4.5 5V20h-4.5v-.5c0-2.3-.8-4.3-2.3-5.6.7-.2 1.5-.3 2.3-.3z" opacity=".75"/></svg>`,
+  fired: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="8" r="3.6"/><path d="M3 20c0-3.6 3.1-6 7-6 1.6 0 3 .4 4.2 1.1M16 16l5 5M21 16l-5 5"/></svg>`,
+  issue: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.2"/></svg>`,
+  out: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/></svg>`,
+  bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>`,
+  chart: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="12" width="4" height="9" rx="1.5"/><rect x="10" y="7" width="4" height="14" rx="1.5"/><rect x="17" y="3" width="4" height="18" rx="1.5"/></svg>`,
+  arrow: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`
+};
+
+/* pichle n din (sirf kaam ke din): kitne present / absent / leave, aur team ka overtime */
+function hxSeries(act, n){
+  const today = pkToday(), out = [];
+  for(let i = n - 1; i >= 0; i--){
+    const d = addDays(today, -i);
+    if(isOffDate(d)) continue;
+    const r = { d, key: ymd(d), tot: 0, pres: 0, abs: 0, lv: 0, ot: 0, short: 0, today: i === 0 };
+    act.forEach(x => {
+      const y = dayAt(x.m, d);
+      if(!y || y.kind === "nodata" || y.kind === "upcoming" || y.kind === "off") return;
+      r.tot++;
+      if(y.kind === "leave") r.lv++;
+      else if(y.kind === "absent" || y.kind === "notyet") r.abs++;
+      else r.pres++;
+      if(y.final){ r.ot += num(y.ot); r.short += num(y.short); }
+    });
+    if(r.tot) out.push(r);
+  }
+  return out;
+}
+const hxPct = (a, b) => b ? Math.round(a / b * 100) : 0;
+/* chhoti sparkline (0..1 values) */
+function hxSpark(vals, cls){
+  if(vals.length < 2) vals = [0, 0];
+  const mx = Math.max(...vals), mn = Math.min(...vals), sp = mx - mn || 1;
+  const pts = vals.map((v, i) => [i / (vals.length - 1) * 120, 34 - (v - mn) / sp * 28]);
+  let p = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for(let i = 1; i < pts.length; i++){ const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], cx = (x0 + x1) / 2; p += ` C${cx.toFixed(1)} ${y0.toFixed(1)} ${cx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`; }
+  return `<svg class="hx-spark ${cls}" viewBox="-2 -2 124 42" preserveAspectRatio="none" aria-hidden="true"><path class="fill" d="${p} L120 40 L0 40 Z"/><path class="ln" pathLength="100" d="${p}"/><circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(1)}" r="2.6"/></svg>`;
+}
+/* hamwar line (Catmull-Rom jaisa) */
+function hxSmooth(pts){
+  if(!pts.length) return "";
+  let p = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for(let i = 1; i < pts.length; i++){ const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], cx = (x0 + x1) / 2; p += ` C${cx.toFixed(1)} ${y0.toFixed(1)} ${cx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`; }
+  return p;
+}
+const hxTrend = (now, before, unit) => {
+  if(before == null) return "";
+  const d = Math.round(now - before);
+  const up = d > 0, txt = unit === "%" ? `${up ? "+" : d < 0 ? "−" : "+"}${Math.abs(d)}%` : unit === "min" ? (d ? signed(d) : "0m") : `${up ? "+" : d < 0 ? "−" : "+"}${Math.abs(d)}`;
+  return `<span class="hx-trend ${d > 0 ? "up" : d < 0 ? "dn" : ""}">${d > 0 ? "↑" : d < 0 ? "↓" : "→"} ${txt} <em>vs last week</em></span>`;
+};
+const avg = a => a.length ? a.reduce((t, v) => t + v, 0) / a.length : 0;
+
 function adminHome(){
   const box = $("adminResult");
   const ids = Object.keys(data).sort((a, b) => String(data[a].name || a).localeCompare(String(data[b].name || b)));
@@ -689,35 +750,46 @@ function adminHome(){
     return { id, emp, m, s, today: todayInfo(m), cur, L: loanInfo(emp), rq: monthReq(m, cur), fired: emp.status === "Fired" };
   });
   const act = all.filter(x => !x.fired && !x.emp.ignore), fired = all.filter(x => x.fired && !x.emp.ignore);   // Ignore (Usman / owner): panel mein nahi
-  const count = k => act.filter(x => x.today.key === k).length;
-  const inNow = count("in"), away = count("away"), notIn = count("notin"), leave = count("leave");
   const waiting = act.reduce((t, x) => t + (x.emp.requests || []).filter(r => r.status === "Waiting").length, 0);
   const yr = (act.find(x => x.s.year) || {}).s?.year || pkToday().getFullYear();
-  const now = new Date();
-
-  const nowTxt = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + " · " + now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const issuesN = (adminIssues || []).length;
+  const today = pkToday();
+  const who = (adminSess && adminSess.user) || "Admin";
+  const nav = (k, icon, label, badge) => `<button type="button" data-go="${k}"><span class="ic">${icon}</span><span class="tx">${label}</span>${badge ? `<i class="sbn">${badge}</i>` : ""}</button>`;
+
+  const stars = [...Array(34)].map((_, i) => { const r = (n => { const x = Math.sin(i * 97.3 + n) * 10000; return x - Math.floor(x); }); return `<i style="left:${(r(1) * 100).toFixed(1)}%;top:${(r(2) * 100).toFixed(1)}%;--s:${(1 + r(3) * 2.4).toFixed(1)}px;--d:${(6 + r(4) * 10).toFixed(1)}s;--w:${(-r(5) * 12).toFixed(1)}s"></i>`; }).join("");
   box.innerHTML = `
-    <div class="shell">
+    <div class="hx-sky" aria-hidden="true"><span class="au a1"></span><span class="au a2"></span><span class="au a3"></span>${stars}</div>
+    <div class="hx-bg" aria-hidden="true"><svg viewBox="0 0 900 420" preserveAspectRatio="xMaxYMin slice">
+      <defs><linearGradient id="hxw1" x1="0" x2="1"><stop offset="0" stop-color="#3b2bd8" stop-opacity="0"/><stop offset=".55" stop-color="#7b4dff"/><stop offset="1" stop-color="#2fb8ff"/></linearGradient>
+      <linearGradient id="hxw2" x1="0" x2="1"><stop offset="0" stop-color="#2546ff" stop-opacity="0"/><stop offset=".6" stop-color="#4f7bff"/><stop offset="1" stop-color="#b44dff"/></linearGradient></defs>
+      <g class="w1"><path d="M60 330 C260 360 380 120 560 150 S760 330 900 120" stroke="url(#hxw1)"/><path d="M40 350 C250 380 400 150 570 175 S770 350 900 150" stroke="url(#hxw1)" opacity=".5"/></g>
+      <g class="w2"><path d="M140 400 C320 300 420 60 620 90 S820 210 900 40" stroke="url(#hxw2)"/><path d="M160 420 C340 320 440 90 640 115 S830 240 900 70" stroke="url(#hxw2)" opacity=".45"/></g>
+    </svg></div>
+    <div class="shell hx">
       <nav class="side" id="adSide" aria-label="Admin sections">
-        <div class="brand"><span class="logo-sq">OT</span><b>OTHTECH <em>HR</em></b></div>
-        <button type="button" class="on" data-go="ov">Overview</button>
-        <span class="side-h">Leaves</span>
-        <button type="button" data-go="rq">Requests ${waiting ? `<i class="sbn">${waiting}</i>` : ""}</button>
-        <button type="button" data-go="lv">Balances ${yr}</button>
-        <span class="side-h">People</span>
-        <button type="button" data-go="tm">Employees</button>
-        <button type="button" data-go="fd">Fired · ${fired.length}</button>
-        <span class="side-h">Hours</span>
-        <button type="button" data-go="is">Issues ${issuesN ? `<i class="sbn">${issuesN}</i>` : ""}</button>
-        <button type="button" class="side-out" onclick="signOut()">Sign out</button>
+        <div class="brand"><span class="logo-sq">${HXI.team}</span><span><b>OTHTECH <em>HR</em></b><small>People · Hours · Leaves</small></span></div>
+        ${nav("ov", HXI.dash, "Dashboard")}
+        ${nav("rq", HXI.req, "Leave requests", waiting)}
+        ${nav("lv", HXI.leave, `Leave balances`)}
+        ${nav("tm", HXI.team, "Employees")}
+        ${nav("fd", HXI.fired, "Fired")}
+        ${nav("is", HXI.issue, "Attendance issues", issuesN)}
+        <div class="side-foot">
+          <div class="me"><span class="avatar">${esc(initials(who))}</span><span><b>${esc(who)}</b><small>Admin</small></span></div>
+          <button type="button" class="side-out" onclick="signOut()"><span class="ic">${HXI.out}</span><span class="tx">Sign out</span></button>
+        </div>
       </nav>
       <div class="dash">
-        <div class="dhead">
-          <div><div class="hello">${esc(nowTxt)}</div><h3>Team overview</h3></div>
-          <label class="search">${I.search}<input id="empSearch" type="search" placeholder="Search employee" autocomplete="off"></label>
+        <div class="hx-top">
+          <label class="search">${I.search}<input id="empSearch" type="search" placeholder="Search employees…" autocomplete="off"></label>
+          <div class="hx-tr">
+            <button type="button" class="hx-bell" id="hxBell" aria-label="Requests waiting">${HXI.bell}${waiting ? `<i>${waiting}</i>` : ""}</button>
+            <span class="hx-sep"></span>
+            <span class="hx-me"><span class="avatar">${esc(initials(who))}</span><b>${esc(who)}</b></span>
+          </div>
         </div>
-        <div id="ahOverview">${adminViz(act, yr, inNow, away, waiting)}</div>
+        <div id="ahOverview">${adminViz(act, yr, waiting)}</div>
         <div id="ahPending">${pendingBlock(act)}</div>
         <div id="ahTeam">
           <div class="sub-h">Employees</div>
@@ -742,47 +814,92 @@ function adminHome(){
       </div>
     </div>`;
 
-  box.querySelectorAll(".erow, .preq, .uprow").forEach(r => r.onclick = () => openEmp(r.dataset.id));
-  /* sidebar: Overview = sab; baqi = sirf woh hissa */
-  const views = { ov: ["ahOverview", "ahPending", "ahTeam"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
+  box.querySelectorAll(".erow, .preq, .uprow, .hx-row").forEach(r => r.onclick = () => openEmp(r.dataset.id));
+  /* sidebar: har button ek hissa dikhata hai */
+  const views = { ov: ["ahOverview"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
   const all6 = ["ahOverview", "ahPending", "ahTeam", "ahLeaves", "ahFired", "ahIssues"];
   const go = k => {
     adminTab = k;
     all6.forEach(id => { const el = $(id); if(el) el.hidden = !views[k].includes(id); });
     if(k === "rq" && !$("ahPending").textContent.trim()) $("ahPending").innerHTML = `<div class="sub-h">Requests waiting for a decision</div><div class="list"><p class="empty-note">No request is waiting. 🎉</p></div>`;
     box.querySelectorAll("#adSide [data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === k));
+    box.classList.toggle("hx-home", k === "ov");
     animateNumbers(box);
   };
-  box.querySelectorAll("#adSide [data-go]").forEach(b => b.onclick = () => { go(b.dataset.go); window.scrollTo({ top: 0, behavior: "smooth" }); });
+  box.querySelectorAll("#adSide [data-go], [data-goto]").forEach(b => b.onclick = () => { go(b.dataset.go || b.dataset.goto); window.scrollTo({ top: 0, behavior: "smooth" }); });
+  $("hxBell").onclick = () => { go("rq"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   go(adminTab);
   $("empSearch").oninput = e => {
     const q = e.target.value.trim().toLowerCase();
-    if(q && adminTab !== "tm" && adminTab !== "ov") go("tm");
+    if(q && adminTab !== "tm") go("tm");
     let shown = 0;
     box.querySelectorAll("#empList .erow").forEach(el => { el.hidden = q && !el.dataset.q.includes(q); if(!el.hidden) shown++; });
     $("noMatch").hidden = shown > 0;
   };
+  hxWireCharts(box);
   animateNumbers(box);
 }
 let adminTab = "ov";
 
-/* Overview: 4 KPI cards + 2 charts + 3 chhote panels (sab asal data se) */
+/* Dashboard (sab asal data se) */
 const VIZ_COLORS = ["#7b6bff", "#4b7bff", "#38d6ff", "#4fe3b0", "#b49bff", "#8f9bc4", "#ffb547", "#ff8597"];
-function adminViz(act, yr, inNow, away, waiting){
-  const today = pkToday();
-  /* aane wale 11 din: kis din koi leave / waiting */
-  const busy = new Map();
-  act.forEach(x => {
-    (x.emp.leaves || []).forEach(l => { const d = parseDate(l.date); if(d) busy.set(ymd(d), busy.get(ymd(d)) === "wt" ? "wt" : "lv"); });
-    (x.emp.requests || []).forEach(r => { if(r.status === "Waiting" && (r.type === "Leave" || r.type === "Emergency")) (r.dates || []).forEach(k => busy.set(k, "wt")); });
-  });
-  const strip = [...Array(11)].map((_, i) => { const d = addDays(today, i), k = ymd(d); return { d: d.getDate(), cls: [busy.get(k) || "", isOffDate(d) ? "off" : "", i === 0 ? "now" : ""].join(" ").trim(), title: busy.get(k) === "wt" ? "Request waiting" : busy.get(k) === "lv" ? "Someone on leave" : "" }; });
-  const firstWait = (() => { for(const x of act) for(const r of (x.emp.requests || [])) if(r.status === "Waiting") return `${x.emp.name || x.id} · ${String(r.text || "").replace(/^Emergency:\s*/i, "").slice(0, 34)}`; return "Nothing waiting"; })();
+function adminViz(act, yr, waiting){
+  const today = pkToday(), offToday = isOffDate(today);
+  const who = (adminSess && adminSess.user) || "Admin";
+  const ser = hxSeries(act, 30);
+  const last = ser[ser.length - 1] && ser[ser.length - 1].today ? ser[ser.length - 1] : null;
+  const prevWeek = ser.filter(r => !r.today && r.d >= addDays(today, -7)), weekBefore = ser.filter(r => r.d < addDays(today, -7) && r.d >= addDays(today, -14));
+
+  /* aaj */
+  const k = key => act.filter(x => x.today.key === key).length;
+  const inNow = k("in"), away = k("away"), outN = k("out"), onLeave = k("leave"), notIn = k("notin");
+  const present = inNow + away + outN;
+  const activeToday = offToday ? 0 : act.filter(x => !["off"].includes(x.m.todayDay.kind)).length;
   const team = act.reduce((t, x) => t + x.m.balance, 0);
-  const maxAbs = Math.max(1, ...act.map(x => Math.abs(x.m.balance)));
-  const used = act.reduce((t, x) => t + (x.s.usedCount || 0), 0), avail = act.reduce((t, x) => t + (x.s.total || 0), 0);
-  const usedPct = avail > 0 ? Math.min(100, Math.round(used / avail * 100)) : 0;
-  /* donut */
+
+  /* KPI sparklines (pichle 14 kaam ke din) */
+  const s14 = ser.slice(-14);
+  const presPctNow = hxPct(present, activeToday);
+  const pw = avg(prevWeek.map(r => hxPct(r.pres, r.tot))), wb = weekBefore.length ? avg(weekBefore.map(r => hxPct(r.pres, r.tot))) : null;
+  const otW = prevWeek.reduce((t, r) => t + r.ot - r.short, 0), otWB = weekBefore.length ? weekBefore.reduce((t, r) => t + r.ot - r.short, 0) : null;
+  const lvW = prevWeek.reduce((t, r) => t + r.lv, 0), lvWB = weekBefore.length ? weekBefore.reduce((t, r) => t + r.lv, 0) : null;
+
+  /* Attendance analytics chart */
+  const W = 640, H = 200, padL = 30, padB = 22, cw = W - padL - 6, ch = H - padB - 10;
+  const xs = i => padL + (ser.length > 1 ? i / (ser.length - 1) * cw : cw / 2), ys = p => 10 + ch - p / 100 * ch;
+  const pP = ser.map((r, i) => [xs(i), ys(hxPct(r.pres, r.tot))]), pA = ser.map((r, i) => [xs(i), ys(hxPct(r.abs, r.tot))]), pL = ser.map((r, i) => [xs(i), ys(hxPct(r.lv, r.tot))]);
+  const lineP = hxSmooth(pP);
+  const xLabels = ser.map((r, i) => ({ i, r })).filter((o, j, a) => j === 0 || j === a.length - 1 || j % Math.max(1, Math.round(a.length / 5)) === 0);
+  const attPct = last ? hxPct(last.pres, last.tot) : (ser.length ? hxPct(ser[ser.length - 1].pres, ser[ser.length - 1].tot) : 0);
+  const attData = ser.map(r => ({ d: r.d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }), p: hxPct(r.pres, r.tot), a: hxPct(r.abs, r.tot), l: hxPct(r.lv, r.tot), np: r.pres, na: r.abs, nl: r.lv, today: r.today }));
+
+  /* Overtime trend (team ka net overtime har din, ghanton mein) */
+  const otv = ser.map(r => Math.max(0, r.ot)), otMax = Math.max(60, ...otv);
+  const topH = Math.ceil(otMax / 240) * 240;                 // 4 hisse = poore ghante
+  const W2 = 440, cw2 = W2 - padL - 6, bw = cw2 / Math.max(1, ser.length);
+  const lastFinal = [...ser].reverse().find(r => !r.today) || null;
+
+  /* team statistics donut (aaj) */
+  const stTot = Math.max(1, present + onLeave + notIn);
+  const segs = [["Present", present, "#38a8ff"], ["On leave", onLeave, "#9b6bff"], ["Not in", notIn, "#ffb547"]];
+  let accS = 0;
+  const donutSegs = segs.map(([n, v, c], i) => { const p = v / stTot * 100; const s = `<circle cx="80" cy="80" r="60" fill="none" stroke="${c}" stroke-width="18" pathLength="100" stroke-linecap="${p > 3 ? "round" : "butt"}" stroke-dasharray="${Math.max(0, p - (p > 3 ? 4 : 0)).toFixed(2)} ${(100 - Math.max(0, p - (p > 3 ? 4 : 0))).toFixed(2)}" stroke-dashoffset="${(-accS - (p > 3 ? 2 : 0)).toFixed(2)}" transform="rotate(-90 80 80)" style="animation-delay:${.4 + i * .15}s"></circle>`; accS += p; return v ? s : ""; }).join("");
+
+  /* team activity rows */
+  const stPill = x => {
+    const t = x.m.todayDay, k = x.today.key;
+    if(k === "in") return `<span class="hx-pill ok">Working</span>`;
+    if(k === "away") return `<span class="hx-pill warn">${/namaz/i.test(t.liveStatus || "") ? "At namaz" : "On break"}</span>`;
+    if(k === "out") return `<span class="hx-pill info">Checked out</span>`;
+    if(k === "leave") return `<span class="hx-pill lv">On leave</span>`;
+    if(k === "off") return `<span class="hx-pill mute">Off</span>`;
+    return `<span class="hx-pill bad">Not in</span>`;
+  };
+  const ord = { in: 0, away: 1, out: 2, leave: 3, notin: 4, off: 5 };
+  const rows = act.slice().sort((a, b) => (ord[a.today.key] ?? 9) - (ord[b.today.key] ?? 9) || String(a.emp.name || a.id).localeCompare(String(b.emp.name || b.id)));
+
+  /* purane cards: leaves used donut (naam ke sath, ghoomta), overtime by person, waiting, agla saal */
+  const used = act.reduce((t, x) => t + (x.s.usedCount || 0), 0);
   const byUse = act.filter(x => x.s.usedCount > 0).sort((a, b) => b.s.usedCount - a.s.usedCount);
   let acc = 0;
   const arcs = [], labels = [];
@@ -794,53 +911,109 @@ function adminViz(act, yr, inNow, away, waiting){
     acc += p;
   });
   const byOt = act.slice().sort((a, b) => b.m.balance - a.m.balance);
-  const anyMin = t => { const v = clockMin(t); if(v != null) return v; const m = String(t || "").match(/(\d{1,2}):(\d{2})/); if(!m) return null; let h = +m[1]; if(h < 7) h += 12; return h * 60 + +m[2]; };   // "12:44" (AM/PM ke baghair) bhi
-  const chk = act.map(x => ({ name: x.emp.name || x.id, t: x.m.todayDay.firstIn, late: x.m.todayDay.late === "Y" })).filter(c => c.t).sort((a, b) => (anyMin(a.t) || 0) - (anyMin(b.t) || 0));
-  const notIn = act.filter(x => x.today.key === "notin").map(x => x.emp.name || x.id);
-  /* aaj ki check-ins ka graph (asal waqt): subah se abhi tak kitne log aa chuke */
-  const pkNow = (() => { const p = new Date(Date.now() + ATT.TZ_OFFSET * 60000); return p.getUTCHours() * 60 + p.getUTCMinutes(); })();
-  const tms = chk.map(c => anyMin(c.t)).filter(v => v != null).sort((a, b) => a - b);
-  const x0 = Math.min(9 * 60, (tms[0] ?? 9 * 60) - 30), x1 = Math.max(pkNow, (tms[tms.length - 1] ?? x0) + 30, x0 + 60);
-  const X = v => ((v - x0) / (x1 - x0) * 240).toFixed(1), Y = n => (54 - n / Math.max(1, act.length) * 46).toFixed(1);
-  let line = `M0 ${Y(0)}`; tms.forEach((t, i) => { line += ` L${X(t)} ${Y(i)} L${X(t)} ${Y(i + 1)}`; }); line += ` L240 ${Y(tms.length)}`;
-  const area = line + " L240 56 L0 56 Z";
-  const hourTicks = []; for(let h = Math.ceil(x0 / 120) * 2; h * 60 <= x1; h += 2) hourTicks.push({ x: X(h * 60), t: (h % 12 || 12) + (h < 12 ? "a" : "p") });
-  const plus = act.filter(x => x.m.balance > 0), minus = act.filter(x => x.m.balance < 0);
-  const ext = plus.reduce((t, x) => t + x.m.balance, 0), sht = -minus.reduce((t, x) => t + x.m.balance, 0), big = Math.max(1, ext, sht);
+  const maxAbs = Math.max(1, ...act.map(x => Math.abs(x.m.balance)));
   const next = act.filter(x => x.s.ledger).map(x => ({ name: x.emp.name || x.id, n: LVR_ANNUAL() + x.s.ledger.current.closing })).sort((a, b) => b.n - a.n);
   const pend = []; act.forEach(x => (x.emp.requests || []).forEach(r => { if(r.status === "Waiting") pend.push({ ...r, id: x.id, name: x.emp.name || x.id, left: x.s.remaining }); }));
+
+  const dateTxt = today.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const dayTxt = today.toLocaleDateString("en-US", { weekday: "long" });
   return `
-    <div class="kgrid">
-      <div class="g kpi">
-        <div class="k-top"><span>Working now</span><span class="live"><i></i>Live</span></div>
-        <div class="k-num"><b class="count-up" data-to="${inNow}">0</b><small> / ${act.length}</small></div>
-        <div class="k-sub">${away ? `${away} on break / namaz · ` : ""}${notIn.length ? `${notIn.length} not in yet` : "everyone is in"}</div>
-        <svg class="wave" viewBox="0 0 240 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 34 C30 6 60 6 90 32 S150 60 180 30 S225 8 240 20"/><path class="w2" d="M0 42 C35 18 65 18 95 40 S155 64 185 38 S228 18 240 28"/></svg>
+    <div class="hx-hello">
+      <div><h2>Welcome back, <span>${esc(who)}!</span> <i class="wave-hand">👋</i></h2><p>Here's what's happening with your team today.</p></div>
+      <div class="hx-date"><span class="ic">${I.cal}</span><span><b>${esc(dateTxt)}</b><small>${esc(dayTxt)}</small></span></div>
+    </div>
+
+    <div class="hx-kpis">
+      <div class="hx-kpi c1">
+        <span class="hx-ico">${HXI.team}</span>
+        <div class="hx-kb"><small>Total employees</small><b class="count-up" data-to="${act.length}">0</b>
+          <span class="hx-trend">${away || inNow ? `<i class="dot"></i>${inNow} working now` : "Active team"}</span></div>
+        ${hxSpark(s14.map(r => r.tot), "s1")}
       </div>
-      <div class="g kpi">
-        <div class="k-top"><span>Requests waiting</span></div>
-        <div class="k-num"><b class="count-up" data-to="${waiting}">0</b></div>
-        <div class="k-sub">${esc(firstWait)}</div>
-        <div class="strip">${strip.map(c => `<span class="${c.cls}" title="${esc(c.title)}">${c.d}</span>`).join("")}</div>
+      <div class="hx-kpi c2">
+        <span class="hx-ico">${HXI.check}</span>
+        <div class="hx-kb"><small>Present today</small><b><span class="count-up" data-to="${present}">0</span>${activeToday ? `<i> / ${activeToday}</i>` : ""}</b>
+          ${offToday ? `<span class="hx-trend">Today is off</span>` : hxTrend(pw, wb, "%")}</div>
+        ${hxSpark(s14.map(r => hxPct(r.pres, r.tot)), "s2")}
       </div>
-      <div class="g kpi">
-        <div class="k-top"><span>Team overtime balance</span></div>
-        <div class="k-num ${tone(team)}"><b class="count-min" data-min="${Math.round(team)}">${Math.round(team) ? signed(team) : "0m"}</b><small> net</small></div>
-        <div class="tug">
-          <div class="tg-row"><span>Extra · ${plus.length} ${plus.length === 1 ? "person" : "people"}</span><b class="pos count-min" data-min="${Math.round(ext)}">+${fmtMin(ext)}</b></div>
-          <div class="tg-bar up"><i style="width:${Math.round(ext / big * 100)}%"></i></div>
-          <div class="tg-row"><span>Short · ${minus.length} ${minus.length === 1 ? "person" : "people"}</span><b class="neg count-min" data-min="${-Math.round(sht)}">−${fmtMin(sht)}</b></div>
-          <div class="tg-bar dn"><i style="width:${Math.round(sht / big * 100)}%"></i></div>
-        </div>
+      <div class="hx-kpi c3">
+        <span class="hx-ico">${HXI.leave}</span>
+        <div class="hx-kb"><small>On leave today</small><b class="count-up" data-to="${onLeave}">0</b>
+          ${hxTrend(lvW, lvWB, "")}</div>
+        ${hxSpark(s14.map(r => r.lv), "s3")}
       </div>
-      <div class="g kpi">
-        <div class="k-top"><span>Leaves used in ${yr}</span></div>
-        <div class="k-num"><b class="count-up" data-to="${used}">0</b><small> / ${avail}</small></div>
-        <div class="k-sub ${usedPct >= 90 ? "neg" : ""}"><span class="count-up" data-to="${usedPct}">0</span>% of the team's leaves used</div>
-        <div class="gbar"><i style="width:${usedPct}%"></i><b style="left:${usedPct}%"></b></div>
-        <div class="k-sub">1 Jan ${yr + 1}: everyone gets ${LVR_ANNUAL()} + what is left</div>
+      <div class="hx-kpi c4">
+        <span class="hx-ico">${HXI.clock}</span>
+        <div class="hx-kb"><small>Overtime balance</small><b class="${tone(team)}"><span class="count-min" data-min="${Math.round(team)}">${Math.round(team) ? signed(team) : "0m"}</span></b>
+          ${hxTrend(otW, 0, "min").replace("vs last week", "this week")}</div>
+        ${hxSpark(s14.map(r => r.ot - r.short), "s4")}
       </div>
     </div>
+
+    <div class="hx-charts">
+      <div class="hx-card">
+        <div class="hx-h"><span class="hx-hi">${HXI.chart}</span><b>Attendance analytics</b><span class="hx-tag">Last 30 days</span></div>
+        <div class="hx-legend"><em class="hx-badge"><b><span class="count-up" data-to="${attPct}">0</span>%</b> ${last ? "present today" : "present (last day)"}</em><span><i style="background:#38a8ff"></i>Present</span><span><i style="background:#9b6bff"></i>Absent</span><span><i style="background:#2fe0a0"></i>On leave</span></div>
+        <div class="hx-chartbox" id="hxAtt" data-pts='${esc(JSON.stringify(attData))}'>
+          <svg class="hx-att" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+            <defs><linearGradient id="hxAf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b82ff" stop-opacity=".55"/><stop offset="1" stop-color="#3b82ff" stop-opacity="0"/></linearGradient></defs>
+            ${[0, 25, 50, 75, 100].map(v => `<line class="grid" x1="${padL}" x2="${W - 6}" y1="${ys(v).toFixed(1)}" y2="${ys(v).toFixed(1)}"/><text class="ax" x="${padL - 6}" y="${(ys(v) + 3).toFixed(1)}" text-anchor="end">${v}</text>`).join("")}
+            ${xLabels.map(o => `<text class="ax" x="${xs(o.i).toFixed(1)}" y="${H - 5}" text-anchor="${o.i === 0 ? "start" : o.i === ser.length - 1 ? "end" : "middle"}">${esc(o.r.d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }))}</text>`).join("")}
+            ${ser.length ? `<path class="area" d="${lineP} L${pP[pP.length - 1][0].toFixed(1)} ${ys(0).toFixed(1)} L${pP[0][0].toFixed(1)} ${ys(0).toFixed(1)} Z" fill="url(#hxAf)"/>
+            <path class="l lp" pathLength="100" d="${lineP}" id="hxLp"/>
+            <path class="l lflow" d="${lineP}"/>
+            <circle class="hx-run" r="4"><animateMotion dur="7s" begin="2s" repeatCount="indefinite" rotate="auto"><mpath href="#hxLp"/></animateMotion></circle>
+            <path class="l la" pathLength="100" d="${hxSmooth(pA)}"/>
+            <path class="l ll" pathLength="100" d="${hxSmooth(pL)}"/>
+            ${pP.map((p, i) => `<circle class="pt" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3" style="animation-delay:${(.8 + i * .03).toFixed(2)}s"/>`).join("")}
+            <line class="hx-now" x1="${pP[pP.length - 1][0].toFixed(1)}" x2="${pP[pP.length - 1][0].toFixed(1)}" y1="${pP[pP.length - 1][1].toFixed(1)}" y2="${ys(0).toFixed(1)}"/>
+            <circle class="pt-now" cx="${pP[pP.length - 1][0].toFixed(1)}" cy="${pP[pP.length - 1][1].toFixed(1)}" r="5"/>` : ""}
+            <line class="hx-cross" x1="0" x2="0" y1="10" y2="${ys(0).toFixed(1)}" style="opacity:0"/>
+          </svg>
+          <div class="hx-tip" hidden></div>
+        </div>
+      </div>
+      <div class="hx-card">
+        <div class="hx-h"><span class="hx-hi o">${HXI.clock}</span><b>Overtime trend</b><span class="hx-tag">Last 30 days</span></div>
+        <div class="hx-legend">${lastFinal ? `<em class="hx-badge"><b>${fmtMin(Math.max(0, lastFinal.ot))}</b> on ${esc(lastFinal.d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }))}</em>` : ""}<span><i style="background:linear-gradient(#2fa8ff,#6b4dff)"></i>Team overtime per day</span></div>
+        <div class="hx-chartbox" id="hxOt">
+          <svg class="hx-ot" viewBox="0 0 ${W2} ${H}" preserveAspectRatio="none">
+            <defs><linearGradient id="hxScan" x1="0" x2="1"><stop offset="0" stop-color="#7fc4ff" stop-opacity="0"/><stop offset=".5" stop-color="#7fc4ff" stop-opacity=".16"/><stop offset="1" stop-color="#7fc4ff" stop-opacity="0"/></linearGradient><linearGradient id="hxBf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2fb8ff"/><stop offset="1" stop-color="#5a2bd8"/></linearGradient></defs>
+            ${[0, .25, .5, .75, 1].map(f => { const v = topH * f, y = 10 + ch - f * ch; return `<line class="grid" x1="${padL}" x2="${W2 - 6}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/><text class="ax" x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${Math.round(v / 60)}h</text>`; }).join("")}
+            ${ser.map((r, i) => { const v = Math.max(0, r.ot), h = v / topH * ch, x = padL + i * bw + bw * .22, w = bw * .56; return `<rect class="hxb${r.today ? " today" : ""}" x="${x.toFixed(1)}" y="${(10 + ch - h).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(h, v ? 2 : 0).toFixed(1)}" rx="${Math.min(4, w / 2).toFixed(1)}" style="animation-delay:${(.3 + i * .03).toFixed(2)}s, ${(i * .12).toFixed(2)}s"><title>${esc(r.d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))}: ${r.today ? "today (not counted yet)" : fmtMin(v) + " overtime" + (r.short ? " · " + fmtMin(r.short) + " short" : "")}</title></rect>`; }).join("")}
+            ${xLabels.map(o => `<text class="ax" x="${(padL + o.i * bw + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="${o.i === 0 ? "start" : o.i === ser.length - 1 ? "end" : "middle"}">${esc(o.r.d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }))}</text>`).join("")}
+          <rect class="hx-scan" x="0" y="10" width="60" height="${ch}" fill="url(#hxScan)"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="hx-row2">
+      <div class="hx-card">
+        <div class="hx-h"><span class="hx-hi">${HXI.team}</span><b>Team activity</b><button type="button" class="hx-view" data-goto="tm">View all ${HXI.arrow}</button></div>
+        <div class="hx-table">
+          <div class="hx-th"><span>Employee</span><span>Leaves left</span><span>Status</span><span>Check in</span><span>Hours</span></div>
+          ${rows.map((x, i) => { const t = x.m.todayDay; return `
+          <button type="button" class="hx-row" data-id="${esc(x.id)}" style="animation-delay:${(.15 + i * .05).toFixed(2)}s">
+            <span class="hx-emp"><span class="avatar a${i % 6}${x.today.key === "in" ? " nowin" : ""}">${esc(initials(x.emp.name || x.id))}</span><b>${esc(x.emp.name || x.id)}</b></span>
+            <span class="hx-c"><small>Leaves left</small><b class="${x.s.remaining < 0 ? "neg" : ""}">${x.s.remaining}<i> / ${x.s.total}</i></b></span>
+            <span class="hx-c">${stPill(x)}${t.late === "Y" ? `<em class="late">late</em>` : ""}</span>
+            <span class="hx-c"><small>Check in</small>${t.firstIn ? esc(t.firstIn) : "—"}</span>
+            <span class="hx-c"><small>Hours</small>${t.work >= 1 ? fmtMin(t.work) : "—"}</span>
+          </button>`; }).join("")}
+        </div>
+      </div>
+      <div class="hx-card hx-stat">
+        <div class="hx-h"><span class="hx-hi">${HXI.chart}</span><b>Team today</b></div>
+        ${offToday ? `<p class="empty-note">Today is a day off.</p>` : `
+        <div class="hx-st">
+          <svg class="hx-donut" viewBox="0 0 160 160"><g class="hx-orb"><circle cx="80" cy="80" r="76" fill="none" stroke="rgba(120,170,255,.35)" stroke-width="1.2" stroke-dasharray="2 7"/><circle cx="80" cy="4" r="3" fill="#7fc4ff"/></g><circle cx="80" cy="80" r="60" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="18"/>${donutSegs}
+            <text x="80" y="80" text-anchor="middle" class="n">${act.length}</text><text x="80" y="99" text-anchor="middle" class="l">Total</text></svg>
+          <div class="hx-sl">${segs.map(([n, v, c]) => `<div><i style="background:${c}"></i><span>${n}</span><b>${v}</b><em>${hxPct(v, stTot)}%</em></div>`).join("")}
+            ${away ? `<p class="pnote">${away} on break / namaz right now</p>` : ""}</div>
+        </div>`}
+      </div>
+    </div>
+
     <div class="cgrid">
       <div class="g">
         <div class="g-h"><b>Leaves used by person · ${yr}</b></div>
@@ -860,14 +1033,9 @@ function adminViz(act, yr, inNow, away, waiting){
             <b class="${tone(v)}">${Math.round(v) ? signed(v) : "0m"}</b></div>`; }).join("")}</div>
       </div>
     </div>
-    <div class="bgrid">
+    <div class="bgrid two">
       <div class="g">
-        <div class="g-h"><b>Check-ins today</b></div>
-        ${chk.length ? `<div class="chk">${chk.map(c => `<div><span>${esc(c.name)}${c.late ? ` <em>· late</em>` : ""}</span><small>${esc(c.t)}</small></div>`).join("")}</div>` : `<p class="empty-note">No check-in yet today.</p>`}
-        ${notIn.length ? `<p class="pnote">Not in yet: ${esc(notIn.join(", "))}</p>` : ""}
-      </div>
-      <div class="g">
-        <div class="g-h"><b>Waiting for decision</b></div>
+        <div class="g-h"><b>Waiting for decision</b>${pend.length ? `<button type="button" class="hx-view" data-goto="rq">All ${pend.length} ${HXI.arrow}</button>` : ""}</div>
         ${pend.length ? pend.slice(0, 3).map(r => `<div class="wcard preq" role="button" tabindex="0" data-id="${esc(r.id)}">
           <b>${esc(r.name)} · ${esc(reqTypeLabel(r))} · ${daysTxt((r.dates || []).length)}</b>
           <span>${esc((r.dates || []).map(shortDateOf).join(", "))} · ${esc(String(r.text || "").replace(/^Emergency:\s*/i, ""))}</span>
@@ -878,6 +1046,27 @@ function adminViz(act, yr, inNow, away, waiting){
         <div class="tiles27">${next.map(n => `<div class="${n.n < LVR_ANNUAL() ? "lo" : "hi"}"><b>${n.n}</b><span>${esc(n.name)}</span></div>`).join("")}</div>
       </div>
     </div>`;
+}
+
+/* chart par mouse / ungli: us din ka haal */
+function hxWireCharts(box){
+  const cb = box.querySelector("#hxAtt"); if(!cb) return;
+  let pts = []; try{ pts = JSON.parse(cb.dataset.pts || "[]"); }catch(e){}
+  if(!pts.length) return;
+  const svg = cb.querySelector("svg"), tip = cb.querySelector(".hx-tip"), cross = cb.querySelector(".hx-cross");
+  const show = ev => {
+    const r = svg.getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+    const vbX = cx / r.width * 640, i = Math.max(0, Math.min(pts.length - 1, Math.round((vbX - 30) / (640 - 36) * (pts.length - 1))));
+    const p = pts[i], px = 30 + (pts.length > 1 ? i / (pts.length - 1) * (640 - 36) : 0);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.style.opacity = 1;
+    tip.hidden = false;
+    tip.innerHTML = `<b>${esc(p.d)}${p.today ? " · today" : ""}</b><span><i style="background:#38a8ff"></i>Present ${p.np} · ${p.p}%</span><span><i style="background:#9b6bff"></i>Absent ${p.na}</span><span><i style="background:#2fe0a0"></i>On leave ${p.nl}</span>`;
+    const left = px / 640 * r.width;
+    tip.style.left = Math.min(Math.max(left, 70), r.width - 70) + "px";
+  };
+  const hide = () => { tip.hidden = true; cross.style.opacity = 0; };
+  svg.addEventListener("mousemove", show); svg.addEventListener("mouseleave", hide);
+  svg.addEventListener("touchstart", show, { passive: true }); svg.addEventListener("touchmove", show, { passive: true }); svg.addEventListener("touchend", () => setTimeout(hide, 1600));
 }
 
 /* Leaves tab: har employee ka is saal ka hisaab + agle saal ki shuruat, aur aane wali chuttiyan */
