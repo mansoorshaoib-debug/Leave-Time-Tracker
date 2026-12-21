@@ -496,10 +496,14 @@ function renderAdmin(){
   const id = adminRoute();
   if(id && data[id]) adminEmployee(id); else adminHome();
 }
+const AD_TABS = ["ov", "rq", "lv", "tm", "fd", "is"];
+const adminTabFromHash = () => { const h = location.hash.replace(/^#/, ""); return AD_TABS.includes(h) ? h : "ov"; };
+let adminGo = null;                       // adminHome ka tab badalne wala function (poora page dobara nahi banta)
 window.addEventListener("hashchange", () => {
   if(!document.querySelector(".card.admin")) return;
   keep.day = keep.month = "";
   const id = adminRoute();
+  if(!id && adminGo && $("adSide")){ adminGo(adminTabFromHash()); window.scrollTo(0, 0); return; }
   renderAdmin();
   if(id) window.scrollTo(0, 0);
   else requestAnimationFrame(() => window.scrollTo(0, listScroll));
@@ -826,12 +830,15 @@ function adminHome(){
     box.classList.toggle("hx-home", k === "ov");
     animateNumbers(box);
   };
-  box.querySelectorAll("#adSide [data-go], [data-goto]").forEach(b => b.onclick = () => { go(b.dataset.go || b.dataset.goto); window.scrollTo({ top: 0, behavior: "smooth" }); });
-  $("hxBell").onclick = () => { go("rq"); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  go(adminTab);
+  /* har tab ka apna #pata: browser / phone ka Back pichle tab par le jata hai */
+  const goTab = k => { if(k === adminTab && location.hash.replace(/^#/, "") === k) return; location.hash = k; };
+  box.querySelectorAll("#adSide [data-go], [data-goto]").forEach(b => b.onclick = () => goTab(b.dataset.go || b.dataset.goto));
+  $("hxBell").onclick = () => goTab("rq");
+  adminGo = go;
+  go(adminRoute() ? adminTab : adminTabFromHash());
   $("empSearch").oninput = e => {
     const q = e.target.value.trim().toLowerCase();
-    if(q && adminTab !== "tm") go("tm");
+    if(q && adminTab !== "tm"){ history.replaceState(null, "", "#tm"); go("tm"); }
     let shown = 0;
     box.querySelectorAll("#empList .erow").forEach(el => { el.hidden = q && !el.dataset.q.includes(q); if(!el.hidden) shown++; });
     $("noMatch").hidden = shown > 0;
