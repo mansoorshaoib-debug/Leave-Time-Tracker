@@ -93,6 +93,15 @@ function getUsed(emp){
 }
 
 function summary(emp){
+  const L = ledgerOf(emp);
+  if(L){                                                              // server ka saal wala hisaab (Leaves.gs) — sirf is saal ka
+    const c = L.current, its = c.items || [];
+    const used = its.filter(i => i.kind === "taken").map(i => ({ date: i.date, reason: i.label, emergency: !!i.emergency }));
+    const extraItems = its.filter(i => i.kind === "extra").map(i => ({ date: i.date || null, reason: i.label, days: i.delta, noDate: !i.date }));
+    return { ledger: L, year: c.year, opening: c.opening, carried: c.carried, used, usedCount: c.taken,
+      extra: { count: c.extra, items: extraItems }, otRewards: c.earned, otCut: c.cut, extraAll: c.extra + c.earned,
+      total: c.opening + c.extra + c.earned - c.cut, remaining: c.closing, pending: c.pending, emUsed: c.emergencyUsed, emLeft: c.emergencyLeft };
+  }
   const used = getUsed(emp);
   const usedCount = used.reduce((s, l) => s + (num(l.days) || 1), 0);
   const extra = getExtra(emp);
@@ -270,6 +279,12 @@ function animateNumbers(scope){
     scope.querySelectorAll(".prog[data-target]").forEach(c => c.style.strokeDashoffset = c.dataset.target);
     scope.querySelectorAll(".bar i[data-w], .pbar i[data-w]").forEach(b => b.style.width = b.dataset.w);
   }));
+  scope.querySelectorAll(".count-min").forEach(el => {          // "+8h 13m" bhi gin kar barhe
+    const to = num(el.dataset.min), start = performance.now(), dur = 1400;
+    const step = t => { const k = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - k, 3), v = Math.round(to * e);
+      el.textContent = v ? signed(v) : "0m"; if(k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
   scope.querySelectorAll(".count-up").forEach(el => {
     const to = num(el.dataset.to), start = performance.now(), dur = 1100;
     const step = t => {
@@ -330,7 +345,7 @@ function signOut(){ ["ot-emp", "ot-emp-data", "ot-admin", "ot-admin-data", "ot-v
 /* Refresh par wahi screen: kaun sa tab khula tha + kahan tak scroll kiya tha */
 function saveView(){
   if(!savedLogin("ot-emp") && !savedLogin("ot-admin")) return;
-  const tabs = ["mainNav", "hrNav", "otSeg", "lvSeg", "adNav", "ahNav", "alSeg"].map(id => [id, $(id) ? $(id).dataset.active : "0"]);
+  const tabs = ["mainNav", "hrNav", "otSeg", "lvSeg", "lvYear", "adNav", "ahNav", "alSeg", "alYear", "adHome"].map(id => [id, $(id) ? $(id).dataset.active : "0"]);
   rememberLogin("ot-view", { tabs, hash: location.hash, y: window.scrollY });
 }
 function restoreView(){
@@ -385,7 +400,7 @@ window.addEventListener("DOMContentLoaded", () => {
    (Slack message -> ~1 minute mein Sheet -> 30 second mein yahan) */
 const REFRESH_MS = 30 * 1000;      // har 30 second naya data check
 let session = null;
-const sigOf = e => JSON.stringify([e.attendance, e.overtime, e.leaves, e.extraLeaves, e.extraManual, e.requests, ATT.HOLIDAYS]);
+const sigOf = e => JSON.stringify([e.attendance, e.overtime, e.leaves, e.extraLeaves, e.extraManual, e.requests, e.ledger && e.ledger.years, ATT.HOLIDAYS]);
 function startAutoRefresh(id, pass, emp){
   const first = !session;
   session = { id, pass, sig: sigOf(emp) };          // sirf memory mein, kahin save nahi hota
@@ -401,9 +416,10 @@ async function refreshEmployee(){
     if(!res.ok || !res.employee) return;
     const sig = sigOf(res.employee);
     if(sig === session.sig) return;                  // kuch naya nahi
+    if(apply.open) return;                           // leave form khula hai: likhte waqt screen na badle (band karne ke baad agla check update karega)
     session.sig = sig;
     rememberLogin("ot-emp-data", res.employee);
-    const tabs = ["mainNav", "hrNav", "otSeg", "lvSeg"].map(id => [id, $(id) ? $(id).dataset.active : "0"]);
+    const tabs = ["mainNav", "hrNav", "otSeg", "lvSeg", "lvYear"].map(id => [id, $(id) ? $(id).dataset.active : "0"]);
     const y = window.scrollY;
     showEmployee(res.employee);
     tabs.forEach(([id, i]) => { if(i && i !== "0" && $(id)) $(id).querySelector(`button[data-i="${i}"]`)?.click(); });
@@ -422,10 +438,10 @@ function showEmployee(emp){
     <div class="dash">
       <div class="dash-head">
         <div>
-          <div class="hello">Welcome back</div>
+          <div class="hello">Hi,</div>
           <h3>${esc(first)}</h3>
         </div>
-        <div class="avatar">${esc(initials(emp.name))}</div>
+        ${(() => { const t = todayInfo(m); return `<span class="chip ${t.cls} me-chip"><i></i>${esc(t.text)}</span>`; })()}
       </div>
 
       ${otNotice()}
@@ -436,7 +452,7 @@ function showEmployee(emp){
       <button class="logout" onclick="signOut()">Sign out</button>
     </div>`;
   mountHours(m, $("vHours"));
-  wireSegmented("lvSeg", ["paneUsed", "paneExtra"]);
+  wireLeaves(emp);
   const views = ["vLeaves", "vHours"];
   wireSegmented("mainNav", views);
   $("mainNav").querySelectorAll("button").forEach(b => b.addEventListener("click", () => animateNumbers($(views[b.dataset.i]))));
@@ -659,7 +675,9 @@ function reqPanel(c){
     ${why ? `<p class="pnote">Less hours counted because: <b class="neg">${esc(why)}</b>.</p>` : ""}`;
 }
 
-/* ---------- Home: sab employees ---------- */
+/* ---------- Home: sab employees ----------
+   Upar: aaj ka haal + jin requests ka faisla baqi hai
+   Tabs: Team (aaj / overtime / mahina / loan) · Leaves (saal ka hisaab + aane wali chuttiyan) · Fired */
 function adminHome(){
   const box = $("adminResult");
   const ids = Object.keys(data).sort((a, b) => String(data[a].name || a).localeCompare(String(data[b].name || b)));
@@ -668,58 +686,257 @@ function adminHome(){
   const all = ids.map(id => {
     const emp = data[id], m = attModel(emp), s = summary(emp);
     const cur = m.months.length ? m.months[m.months.length - 1] : null;
-    return { id, emp, m, s, today: todayInfo(m), cur, L: loanInfo(emp), rq: monthReq(m, cur) };
+    return { id, emp, m, s, today: todayInfo(m), cur, L: loanInfo(emp), rq: monthReq(m, cur), fired: emp.status === "Fired" };
   });
-  const count = k => all.filter(x => x.today.key === k).length;
+  const act = all.filter(x => !x.fired && !x.emp.ignore), fired = all.filter(x => x.fired && !x.emp.ignore);   // Ignore (Usman / owner): panel mein nahi
+  const count = k => act.filter(x => x.today.key === k).length;
   const inNow = count("in"), away = count("away"), notIn = count("notin"), leave = count("leave");
+  const waiting = act.reduce((t, x) => t + (x.emp.requests || []).filter(r => r.status === "Waiting").length, 0);
+  const yr = (act.find(x => x.s.year) || {}).s?.year || pkToday().getFullYear();
   const now = new Date();
 
+  const nowTxt = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + " · " + now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const issuesN = (adminIssues || []).length;
   box.innerHTML = `
-    <div class="dash">
-      <div class="dash-head">
-        <div><div class="hello">${esc(now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }))}</div><h3>Team overview</h3></div>
-        <div class="avatar">OT</div>
+    <div class="shell">
+      <nav class="side" id="adSide" aria-label="Admin sections">
+        <div class="brand"><span class="logo-sq">OT</span><b>OTHTECH <em>HR</em></b></div>
+        <button type="button" class="on" data-go="ov">Overview</button>
+        <span class="side-h">Leaves</span>
+        <button type="button" data-go="rq">Requests ${waiting ? `<i class="sbn">${waiting}</i>` : ""}</button>
+        <button type="button" data-go="lv">Balances ${yr}</button>
+        <span class="side-h">People</span>
+        <button type="button" data-go="tm">Employees</button>
+        <button type="button" data-go="fd">Fired · ${fired.length}</button>
+        <span class="side-h">Hours</span>
+        <button type="button" data-go="is">Issues ${issuesN ? `<i class="sbn">${issuesN}</i>` : ""}</button>
+        <button type="button" class="side-out" onclick="signOut()">Sign out</button>
+      </nav>
+      <div class="dash">
+        <div class="dhead">
+          <div><div class="hello">${esc(nowTxt)}</div><h3>Team overview</h3></div>
+          <label class="search">${I.search}<input id="empSearch" type="search" placeholder="Search employee" autocomplete="off"></label>
+        </div>
+        <div id="ahOverview">${adminViz(act, yr, inNow, away, waiting)}</div>
+        <div id="ahPending">${pendingBlock(act)}</div>
+        <div id="ahTeam">
+          <div class="sub-h">Employees</div>
+          <div class="elist" id="empList">
+            <div class="ehead" aria-hidden="true"><span></span><span>Employee · today</span><span>Leaves left</span><span>Overtime</span><span>This month</span><span>Loan left</span><span></span></div>
+            ${act.map(({ id, emp, m, s, today, cur, L, rq }, i) => `
+              <button type="button" class="erow" data-id="${esc(id)}" data-q="${esc(((emp.name || "") + " " + id).toLowerCase())}" style="animation-delay:${Math.min(i, 14) * 30}ms">
+                <span class="avatar">${esc(initials(emp.name || id))}</span>
+                <span class="ename"><b>${esc(emp.name || id)}</b>${chip(today)}</span>
+                <span class="emet"><small>Leaves left</small><b class="${s.remaining < 0 ? "neg" : ""}">${s.remaining}<i> / ${s.total}</i></b></span>
+                <span class="emet"><small>Overtime</small><b class="${tone(m.balance)}">${Math.round(m.balance) ? signed(m.balance) : "0m"}</b></span>
+                <span class="emet"><small>This month</small><b>${cur ? fmtMin(cur.t.work) : "—"}${cur ? `<i> / ${fmtMin(rq.required)}</i>` : ""}</b>${reqReason(rq) ? `<em class="why">${esc(reqReason(rq))}</em>` : ""}</span>
+                <span class="emet"><small>Loan left</small><b class="${L.remaining ? "neg" : "muted"}">${L.has ? (L.remaining ? money(L.remaining) : "Paid") : "—"}</b></span>
+                ${I.chev}
+              </button>`).join("")}
+            <p class="empty-note" id="noMatch" hidden>No employee found.</p>
+          </div>
+        </div>
+        <div id="ahLeaves" hidden><div class="sub-h">Leave balances ${yr}</div>${teamLeaves(act, yr)}</div>
+        <div id="ahFired" hidden><div class="sub-h">Fired employees</div>${firedList(fired)}</div>
+        <div id="ahIssues">${issuesBlock(adminIssues) || `<div class="list"><p class="empty-note">No attendance issues.</p></div>`}</div>
       </div>
-
-      <div class="stats-row four">
-        <div class="stat"><div class="ico" style="background:var(--blue)">${I.users}</div><span class="num count-up" data-to="${ids.length}">0</span><span class="label">Employees</span></div>
-        <div class="stat"><div class="ico" style="background:var(--green)">${I.check}</div><span class="num count-up" data-to="${inNow}">0</span><span class="label">Working now</span></div>
-        <div class="stat"><div class="ico" style="background:var(--orange)">${I.hour}</div><span class="num count-up" data-to="${away}">0</span><span class="label">Break / namaz</span></div>
-        <div class="stat"><div class="ico" style="background:var(--red)">${I.cal}</div><span class="num count-up" data-to="${notIn + leave}">0</span><span class="label">Not in${leave ? ` · ${leave} on leave` : ""}</span></div>
-      </div>
-
-      ${pendingBlock(all)}
-      <label class="search">${I.search}<input id="empSearch" type="search" placeholder="Search employee" autocomplete="off"></label>
-
-      <div class="elist" id="empList">
-        <div class="ehead" aria-hidden="true"><span></span><span>Employee · today</span><span>Leaves left</span><span>Overtime</span><span>This month</span><span>Loan left</span><span></span></div>
-        ${all.map(({ id, emp, m, s, today, cur, L, rq }, i) => `
-          <button type="button" class="erow" data-id="${esc(id)}" data-q="${esc(((emp.name || "") + " " + id).toLowerCase())}" style="animation-delay:${Math.min(i, 14) * 30}ms">
-            <span class="avatar">${esc(initials(emp.name || id))}</span>
-            <span class="ename"><b>${esc(emp.name || id)}</b>${chip(today)}</span>
-            <span class="emet"><small>Leaves left</small><b class="${s.remaining < 0 ? "neg" : ""}">${s.remaining}<i> / ${s.total}</i></b></span>
-            <span class="emet"><small>Overtime</small><b class="${tone(m.balance)}">${Math.round(m.balance) ? signed(m.balance) : "0m"}</b></span>
-            <span class="emet"><small>This month</small><b>${cur ? fmtMin(cur.t.work) : "—"}${cur ? `<i> / ${fmtMin(rq.required)}</i>` : ""}</b>${reqReason(rq) ? `<em class="why">${esc(reqReason(rq))}</em>` : ""}</span>
-            <span class="emet"><small>Loan left</small><b class="${L.remaining ? "neg" : "muted"}">${L.has ? (L.remaining ? money(L.remaining) : "Paid") : "—"}</b></span>
-            ${I.chev}
-          </button>`).join("")}
-        <p class="empty-note" id="noMatch" hidden>No employee found.</p>
-      </div>
-
-      ${issuesBlock(adminIssues)}
-      ${otNotice()}
-      <button class="logout" onclick="signOut()">Sign out</button>
     </div>`;
 
-  box.querySelectorAll(".erow").forEach(r => r.onclick = () => openEmp(r.dataset.id));
-  box.querySelectorAll(".preq").forEach(r => r.onclick = () => openEmp(r.dataset.id));
+  box.querySelectorAll(".erow, .preq, .uprow").forEach(r => r.onclick = () => openEmp(r.dataset.id));
+  /* sidebar: Overview = sab; baqi = sirf woh hissa */
+  const views = { ov: ["ahOverview", "ahPending", "ahTeam"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
+  const all6 = ["ahOverview", "ahPending", "ahTeam", "ahLeaves", "ahFired", "ahIssues"];
+  const go = k => {
+    adminTab = k;
+    all6.forEach(id => { const el = $(id); if(el) el.hidden = !views[k].includes(id); });
+    if(k === "rq" && !$("ahPending").textContent.trim()) $("ahPending").innerHTML = `<div class="sub-h">Requests waiting for a decision</div><div class="list"><p class="empty-note">No request is waiting. 🎉</p></div>`;
+    box.querySelectorAll("#adSide [data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === k));
+    animateNumbers(box);
+  };
+  box.querySelectorAll("#adSide [data-go]").forEach(b => b.onclick = () => { go(b.dataset.go); window.scrollTo({ top: 0, behavior: "smooth" }); });
+  go(adminTab);
   $("empSearch").oninput = e => {
     const q = e.target.value.trim().toLowerCase();
+    if(q && adminTab !== "tm" && adminTab !== "ov") go("tm");
     let shown = 0;
-    box.querySelectorAll(".erow").forEach(el => { el.hidden = q && !el.dataset.q.includes(q); if(!el.hidden) shown++; });
+    box.querySelectorAll("#empList .erow").forEach(el => { el.hidden = q && !el.dataset.q.includes(q); if(!el.hidden) shown++; });
     $("noMatch").hidden = shown > 0;
   };
   animateNumbers(box);
+}
+let adminTab = "ov";
+
+/* Overview: 4 KPI cards + 2 charts + 3 chhote panels (sab asal data se) */
+const VIZ_COLORS = ["#7b6bff", "#4b7bff", "#38d6ff", "#4fe3b0", "#b49bff", "#8f9bc4", "#ffb547", "#ff8597"];
+function adminViz(act, yr, inNow, away, waiting){
+  const today = pkToday();
+  /* aane wale 11 din: kis din koi leave / waiting */
+  const busy = new Map();
+  act.forEach(x => {
+    (x.emp.leaves || []).forEach(l => { const d = parseDate(l.date); if(d) busy.set(ymd(d), busy.get(ymd(d)) === "wt" ? "wt" : "lv"); });
+    (x.emp.requests || []).forEach(r => { if(r.status === "Waiting" && (r.type === "Leave" || r.type === "Emergency")) (r.dates || []).forEach(k => busy.set(k, "wt")); });
+  });
+  const strip = [...Array(11)].map((_, i) => { const d = addDays(today, i), k = ymd(d); return { d: d.getDate(), cls: [busy.get(k) || "", isOffDate(d) ? "off" : "", i === 0 ? "now" : ""].join(" ").trim(), title: busy.get(k) === "wt" ? "Request waiting" : busy.get(k) === "lv" ? "Someone on leave" : "" }; });
+  const firstWait = (() => { for(const x of act) for(const r of (x.emp.requests || [])) if(r.status === "Waiting") return `${x.emp.name || x.id} · ${String(r.text || "").replace(/^Emergency:\s*/i, "").slice(0, 34)}`; return "Nothing waiting"; })();
+  const team = act.reduce((t, x) => t + x.m.balance, 0);
+  const maxAbs = Math.max(1, ...act.map(x => Math.abs(x.m.balance)));
+  const used = act.reduce((t, x) => t + (x.s.usedCount || 0), 0), avail = act.reduce((t, x) => t + (x.s.total || 0), 0);
+  const usedPct = avail > 0 ? Math.min(100, Math.round(used / avail * 100)) : 0;
+  /* donut */
+  const byUse = act.filter(x => x.s.usedCount > 0).sort((a, b) => b.s.usedCount - a.s.usedCount);
+  let acc = 0;
+  const arcs = [], labels = [];
+  byUse.forEach((x, i) => {
+    const p = x.s.usedCount / Math.max(1, used) * 100, col = VIZ_COLORS[i % VIZ_COLORS.length];
+    arcs.push(`<circle cx="150" cy="150" r="92" fill="none" stroke="${col}" stroke-width="26" pathLength="100" stroke-dasharray="${Math.max(0, p - .6).toFixed(2)} ${(100 - Math.max(0, p - .6)).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 150 150)" style="animation-delay:${.3 + i * .12}s"></circle>`);
+    const ang = ((acc + p / 2) / 100) * 2 * Math.PI - Math.PI / 2, lx = 150 + 128 * Math.cos(ang), ly = 150 + 128 * Math.sin(ang);
+    labels.push(`<g transform="translate(${lx.toFixed(1)} ${ly.toFixed(1)})"><g class="unspin"><text text-anchor="middle" y="-2" fill="${col}">${esc(x.emp.name || x.id)}</text><text text-anchor="middle" y="13" class="dl-n">${x.s.usedCount}</text></g></g>`);
+    acc += p;
+  });
+  const byOt = act.slice().sort((a, b) => b.m.balance - a.m.balance);
+  const anyMin = t => { const v = clockMin(t); if(v != null) return v; const m = String(t || "").match(/(\d{1,2}):(\d{2})/); if(!m) return null; let h = +m[1]; if(h < 7) h += 12; return h * 60 + +m[2]; };   // "12:44" (AM/PM ke baghair) bhi
+  const chk = act.map(x => ({ name: x.emp.name || x.id, t: x.m.todayDay.firstIn, late: x.m.todayDay.late === "Y" })).filter(c => c.t).sort((a, b) => (anyMin(a.t) || 0) - (anyMin(b.t) || 0));
+  const notIn = act.filter(x => x.today.key === "notin").map(x => x.emp.name || x.id);
+  /* aaj ki check-ins ka graph (asal waqt): subah se abhi tak kitne log aa chuke */
+  const pkNow = (() => { const p = new Date(Date.now() + ATT.TZ_OFFSET * 60000); return p.getUTCHours() * 60 + p.getUTCMinutes(); })();
+  const tms = chk.map(c => anyMin(c.t)).filter(v => v != null).sort((a, b) => a - b);
+  const x0 = Math.min(9 * 60, (tms[0] ?? 9 * 60) - 30), x1 = Math.max(pkNow, (tms[tms.length - 1] ?? x0) + 30, x0 + 60);
+  const X = v => ((v - x0) / (x1 - x0) * 240).toFixed(1), Y = n => (54 - n / Math.max(1, act.length) * 46).toFixed(1);
+  let line = `M0 ${Y(0)}`; tms.forEach((t, i) => { line += ` L${X(t)} ${Y(i)} L${X(t)} ${Y(i + 1)}`; }); line += ` L240 ${Y(tms.length)}`;
+  const area = line + " L240 56 L0 56 Z";
+  const hourTicks = []; for(let h = Math.ceil(x0 / 120) * 2; h * 60 <= x1; h += 2) hourTicks.push({ x: X(h * 60), t: (h % 12 || 12) + (h < 12 ? "a" : "p") });
+  const plus = act.filter(x => x.m.balance > 0), minus = act.filter(x => x.m.balance < 0);
+  const ext = plus.reduce((t, x) => t + x.m.balance, 0), sht = -minus.reduce((t, x) => t + x.m.balance, 0), big = Math.max(1, ext, sht);
+  const next = act.filter(x => x.s.ledger).map(x => ({ name: x.emp.name || x.id, n: LVR_ANNUAL() + x.s.ledger.current.closing })).sort((a, b) => b.n - a.n);
+  const pend = []; act.forEach(x => (x.emp.requests || []).forEach(r => { if(r.status === "Waiting") pend.push({ ...r, id: x.id, name: x.emp.name || x.id, left: x.s.remaining }); }));
+  return `
+    <div class="kgrid">
+      <div class="g kpi">
+        <div class="k-top"><span>Working now</span><span class="live"><i></i>Live</span></div>
+        <div class="k-num"><b class="count-up" data-to="${inNow}">0</b><small> / ${act.length}</small></div>
+        <div class="k-sub">${away ? `${away} on break / namaz · ` : ""}${notIn.length ? `${notIn.length} not in yet` : "everyone is in"}</div>
+        <svg class="wave" viewBox="0 0 240 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 34 C30 6 60 6 90 32 S150 60 180 30 S225 8 240 20"/><path class="w2" d="M0 42 C35 18 65 18 95 40 S155 64 185 38 S228 18 240 28"/></svg>
+      </div>
+      <div class="g kpi">
+        <div class="k-top"><span>Requests waiting</span></div>
+        <div class="k-num"><b class="count-up" data-to="${waiting}">0</b></div>
+        <div class="k-sub">${esc(firstWait)}</div>
+        <div class="strip">${strip.map(c => `<span class="${c.cls}" title="${esc(c.title)}">${c.d}</span>`).join("")}</div>
+      </div>
+      <div class="g kpi">
+        <div class="k-top"><span>Team overtime balance</span></div>
+        <div class="k-num ${tone(team)}"><b class="count-min" data-min="${Math.round(team)}">${Math.round(team) ? signed(team) : "0m"}</b><small> net</small></div>
+        <div class="tug">
+          <div class="tg-row"><span>Extra · ${plus.length} ${plus.length === 1 ? "person" : "people"}</span><b class="pos count-min" data-min="${Math.round(ext)}">+${fmtMin(ext)}</b></div>
+          <div class="tg-bar up"><i style="width:${Math.round(ext / big * 100)}%"></i></div>
+          <div class="tg-row"><span>Short · ${minus.length} ${minus.length === 1 ? "person" : "people"}</span><b class="neg count-min" data-min="${-Math.round(sht)}">−${fmtMin(sht)}</b></div>
+          <div class="tg-bar dn"><i style="width:${Math.round(sht / big * 100)}%"></i></div>
+        </div>
+      </div>
+      <div class="g kpi">
+        <div class="k-top"><span>Leaves used in ${yr}</span></div>
+        <div class="k-num"><b class="count-up" data-to="${used}">0</b><small> / ${avail}</small></div>
+        <div class="k-sub ${usedPct >= 90 ? "neg" : ""}"><span class="count-up" data-to="${usedPct}">0</span>% of the team's leaves used</div>
+        <div class="gbar"><i style="width:${usedPct}%"></i><b style="left:${usedPct}%"></b></div>
+        <div class="k-sub">1 Jan ${yr + 1}: everyone gets ${LVR_ANNUAL()} + what is left</div>
+      </div>
+    </div>
+    <div class="cgrid">
+      <div class="g">
+        <div class="g-h"><b>Leaves used by person · ${yr}</b></div>
+        ${byUse.length ? `<div class="donut-wrap">
+          <svg class="donut" viewBox="0 0 300 300" role="img" aria-label="${esc("Leaves used: " + byUse.map(x => (x.emp.name || x.id) + " " + x.s.usedCount).join(", "))}">
+            <g class="spin"><circle cx="150" cy="150" r="92" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="26"></circle>${arcs.join("")}${labels.join("")}</g>
+            <text x="150" y="146" text-anchor="middle" class="dc-n">${used}</text><text x="150" y="168" text-anchor="middle" class="dc-l">leaves used</text>
+          </svg>
+        </div>` : `<p class="empty-note">No leaves used yet in ${yr}.</p>`}
+      </div>
+      <div class="g">
+        <div class="g-h"><b>Overtime balance by person</b><span>short ← → extra</span></div>
+        <div class="dbars">${byOt.map((x, i) => { const v = x.m.balance, w = Math.round(Math.abs(v) / maxAbs * 100); return `
+          <div class="dbar"><span>${esc(x.emp.name || x.id)}</span>
+            <span class="l">${v < 0 ? `<i class="dn" style="width:${w}%;animation-delay:${.4 + i * .06}s"></i>` : ""}</span>
+            <span class="r">${v > 0 ? `<i class="up" style="width:${w}%;animation-delay:${.4 + i * .06}s"></i>` : ""}</span>
+            <b class="${tone(v)}">${Math.round(v) ? signed(v) : "0m"}</b></div>`; }).join("")}</div>
+      </div>
+    </div>
+    <div class="bgrid">
+      <div class="g">
+        <div class="g-h"><b>Check-ins today</b></div>
+        ${chk.length ? `<div class="chk">${chk.map(c => `<div><span>${esc(c.name)}${c.late ? ` <em>· late</em>` : ""}</span><small>${esc(c.t)}</small></div>`).join("")}</div>` : `<p class="empty-note">No check-in yet today.</p>`}
+        ${notIn.length ? `<p class="pnote">Not in yet: ${esc(notIn.join(", "))}</p>` : ""}
+      </div>
+      <div class="g">
+        <div class="g-h"><b>Waiting for decision</b></div>
+        ${pend.length ? pend.slice(0, 3).map(r => `<div class="wcard preq" role="button" tabindex="0" data-id="${esc(r.id)}">
+          <b>${esc(r.name)} · ${esc(reqTypeLabel(r))} · ${daysTxt((r.dates || []).length)}</b>
+          <span>${esc((r.dates || []).map(shortDateOf).join(", "))} · ${esc(String(r.text || "").replace(/^Emergency:\s*/i, ""))}</span>
+          <span class="muted">${r.left} left now${r.over ? " · paid leaves used up" : ""} · approve in Slack</span></div>`).join("") : `<p class="empty-note">Nothing waiting. 🎉</p>`}
+      </div>
+      <div class="g">
+        <div class="g-h"><b>1 January ${yr + 1} — they start with</b></div>
+        <div class="tiles27">${next.map(n => `<div class="${n.n < LVR_ANNUAL() ? "lo" : "hi"}"><b>${n.n}</b><span>${esc(n.name)}</span></div>`).join("")}</div>
+      </div>
+    </div>`;
+}
+
+/* Leaves tab: har employee ka is saal ka hisaab + agle saal ki shuruat, aur aane wali chuttiyan */
+function teamLeaves(act, yr){
+  const today = ymd(pkToday()), until = ymd(addDays(pkToday(), 30));
+  const up = [];
+  act.forEach(x => {
+    (x.emp.leaves || []).forEach(l => { const d = parseDate(l.date); if(!d) return; const k = ymd(d); if(k >= today && k <= until) up.push({ k, id: x.id, name: x.emp.name || x.id, reason: l.reason, st: "Approved" }); });
+    (x.emp.requests || []).forEach(r => { if(r.status === "Waiting" && (r.type === "Leave" || r.type === "Emergency")) (r.dates || []).forEach(k => { if(k >= today && k <= until) up.push({ k, id: x.id, name: x.emp.name || x.id, reason: r.text, st: "Waiting" }); }); });
+  });
+  up.sort((a, b) => a.k < b.k ? -1 : a.k > b.k ? 1 : a.name.localeCompare(b.name));
+  const dec = pkToday().getMonth() === 11;
+  return `
+    ${dec ? `<div class="info-note"><b>New year:</b> on 1 January ${yr + 1} everyone gets ${LVR_ANNUAL()} paid leaves plus whatever is left from ${yr} (minus if they took more). The "Starts ${yr + 1}" column shows it — it changes if anything changes before 31 December.</div>` : ""}
+    <div class="elist lv" id="lvList">
+      <div class="ehead" aria-hidden="true"><span></span><span>Employee</span><span>Left ${yr}</span><span>Used</span><span>Emergency</span><span>Waiting</span><span>Starts ${yr + 1}</span><span></span></div>
+      ${act.map(({ id, emp, s }, i) => {
+        const c = s.ledger ? s.ledger.current : null;
+        const next = c ? LVR_ANNUAL() + c.closing : null;
+        return `
+        <button type="button" class="erow" data-id="${esc(id)}" style="animation-delay:${Math.min(i, 14) * 30}ms">
+          <span class="avatar">${esc(initials(emp.name || id))}</span>
+          <span class="ename"><b>${esc(emp.name || id)}</b>${c && c.carried ? `<span class="chip ${c.carried < 0 ? "bad" : "info"}"><i></i>${c.carried < 0 ? "−" : "+"}${Math.abs(c.carried)} from ${yr - 1}</span>` : ""}</span>
+          <span class="emet"><small>Left ${yr}</small><b class="${s.remaining < 0 ? "neg" : ""}">${s.remaining}<i> / ${s.total}</i></b></span>
+          <span class="emet"><small>Used</small><b>${s.usedCount}</b></span>
+          <span class="emet"><small>Emergency</small><b class="${c && c.emergencyUsed >= LVR.EMERGENCY ? "neg" : ""}">${c ? c.emergencyUsed : 0}<i> / ${LVR.EMERGENCY}</i></b></span>
+          <span class="emet"><small>Waiting</small><b class="${s.pending ? "" : "muted"}">${s.pending ? daysTxt(s.pending) : "—"}</b></span>
+          <span class="emet"><small>Starts ${yr + 1}</small><b class="${next != null && next < LVR_ANNUAL() ? "neg" : "pos"}">${next != null ? next : "—"}</b></span>
+          ${I.chev}
+        </button>`;
+      }).join("")}
+    </div>
+    <div class="sub-h">Leaves in the next 30 days <span class="pill">${up.length}</span></div>
+    ${up.length ? `<div class="list">${up.map((u, i) => `
+      <div class="list-item uprow" role="button" tabindex="0" data-id="${esc(u.id)}" style="animation-delay:${Math.min(i, 12) * 25}ms;cursor:pointer">
+        ${calBadge(u.k, false)}
+        <div class="li-body"><div class="li-title">${esc(u.name)}</div><div class="li-sub">${esc(String(u.reason || "Leave").replace(/^Emergency:\s*/i, ""))} · ${esc(fmtLong(u.k))}</div></div>
+        <span class="badge ${u.st === "Waiting" ? "neutral" : ""}">${u.st === "Waiting" ? "⏳ Waiting" : "✅ Approved"}</span>
+      </div>`).join("")}</div>` : `<div class="list"><p class="empty-note">No leaves in the next 30 days.</p></div>`}`;
+}
+
+/* Fired: Slack se nikal diye gaye (Employees tab G = Fired). History safe hai — click karke dekh sakte hain */
+function firedList(fired){
+  if(!fired.length) return `<div class="list"><p class="empty-note">No fired employees. When someone is removed from Slack, they move here automatically (once a day).</p></div>`;
+  return `
+    <div class="elist fired">
+      <div class="ehead" aria-hidden="true"><span></span><span>Employee</span><span>Left on</span><span>Leaves left</span><span>Overtime</span><span>Loan left</span><span></span></div>
+      ${fired.map(({ id, emp, m, s, L }, i) => `
+        <button type="button" class="erow" data-id="${esc(id)}" style="animation-delay:${Math.min(i, 14) * 30}ms">
+          <span class="avatar">${esc(initials(emp.name || id))}</span>
+          <span class="ename"><b>${esc(emp.name || id)}</b><span class="chip bad"><i></i>Fired</span></span>
+          <span class="emet"><small>Left on</small><b>${emp.leftOn ? esc(shortDateOf(emp.leftOn)) : "—"}</b></span>
+          <span class="emet"><small>Leaves left</small><b class="${s.remaining < 0 ? "neg" : ""}">${s.remaining}</b></span>
+          <span class="emet"><small>Overtime</small><b class="${tone(m.balance)}">${Math.round(m.balance) ? signed(m.balance) : "0m"}</b></span>
+          <span class="emet"><small>Loan left</small><b class="${L.remaining ? "neg" : "muted"}">${L.has ? (L.remaining ? money(L.remaining) : "Paid") : "—"}</b></span>
+          ${I.chev}
+        </button>`).join("")}
+    </div>
+    <p class="att-note">Fired = removed from Slack (checked once a day). They can no longer log in. To undo, clear the Status (column G) in the Employees tab.</p>`;
 }
 
 /* Admin home: jin requests ka faisla baqi hai */
@@ -729,12 +946,12 @@ function pendingBlock(all){
   if(!pend.length) return "";
   pend.sort((a, b) => String(a.posted) < String(b.posted) ? -1 : 1);
   return `
-    <div class="sub-h">Requests waiting <span class="pill">${pend.length}</span></div>
+    <div class="sub-h">Requests waiting for a decision <span class="pill">${pend.length}</span></div>
     <div class="list">${pend.map((r, i) => `
       <div class="list-item preq" role="button" tabindex="0" data-id="${esc(r.id)}" style="animation-delay:${Math.min(i, 12) * 30}ms;cursor:pointer">
         <div class="li-body">
-          <div class="li-title">${esc(r.name)} <span class="li-sub">· ${esc(shortDateOf(String(r.posted).slice(0, 10)))}</span></div>
-          <div class="li-sub">${r.type && r.type !== "Leave" ? `<b>${esc(r.type)}</b> · ` : ""}${esc(r.text || "Leave request")}${(r.dates || []).length ? ` · ${esc(r.dates.map(shortDateOf).join(", "))}` : ""}</div>
+          <div class="li-title">${esc(r.name)} ${r.type === "Emergency" ? `<span class="tag red">Emergency</span>` : r.type && r.type !== "Leave" ? `<span class="tag">${esc(r.type)}</span>` : ""} <span class="li-sub">· asked ${esc(shortDateOf(String(r.posted).slice(0, 10)))}</span></div>
+          <div class="li-sub">${(r.dates || []).length ? `<b>${esc(r.dates.map(shortDateOf).join(", "))}</b> · ` : ""}${esc(String(r.text || "Leave request").replace(/^Emergency:\s*/i, ""))}${r.over ? ` · <b class="neg">paid leaves used up</b>` : ""}</div>
         </div>
         <span class="badge neutral">⏳ Waiting</span>
       </div>`).join("")}</div>
@@ -755,7 +972,7 @@ function adminEmployee(id){
       <button type="button" class="backbtn" id="backBtn">‹ All employees</button>
       <div class="dash-head emp-top">
         <div class="avatar lg">${esc(initials(emp.name || id))}</div>
-        <div class="grow"><h3>${esc(emp.name || id)}</h3>${chip(today)}</div>
+        <div class="grow"><h3>${esc(emp.name || id)}</h3>${emp.status === "Fired" ? `<span class="chip bad"><i></i>Fired${emp.leftOn ? " · " + esc(shortDateOf(emp.leftOn)) : ""} — removed from Slack</span>` : chip(today)}</div>
       </div>
 
       <div class="stats-row four tiles">
@@ -789,7 +1006,7 @@ function adminEmployee(id){
         ${nextLeavePanel(m)}
         <div class="sub-h">Leaves</div>
         <div class="apanel"><div class="lv-rows">
-          <div><span>Total (10 + extra − cut)</span><b>${s.total}</b></div>
+          <div><span>${s.year ? `Total ${s.year} (${s.opening} + extra − cut)` : "Total (10 + extra − cut)"}</span><b>${s.total}</b></div>
           <div><span>Used</span><b>${s.usedCount}</b></div>
           <div class="tot"><span>${s.remaining < 0 ? "Over limit" : "Left"}</span><b class="${s.remaining < 0 ? "neg" : ""}">${s.remaining}</b></div>
         </div>${lastLeaves.length ? `<p class="pnote">Last leave: ${esc(fmtLong(lastLeaves[0].date))}${lastLeaves[0].reason ? " · " + esc(lastLeaves[0].reason) : ""}</p>` : ""}</div>
@@ -805,7 +1022,7 @@ function adminEmployee(id){
 
   /* Leaves */
   $("aLeaves").innerHTML = adminLeaves(emp, s, m);
-  wireSegmented("alSeg", ["alUsed", "alExtra", "alCut"]);
+  if(ledgerOf(emp)) wireLeaveYears(emp, "al"); else wireSegmented("alSeg", ["alUsed", "alExtra", "alCut"]);
 
   /* Hours: Months & weeks · Daily · Overtime */
   $("aHours").innerHTML = `
@@ -849,6 +1066,13 @@ function groupByMonth(items){
   return [...g.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(e => e[1]);
 }
 function adminLeaves(emp, s, m){
+  if(!ledgerOf(emp)) return adminLeavesOld(emp, s, m);
+  return `
+    <div class="lv-top">${leaveHero(s)}${yearStatement(s.ledger.current, s.ledger.year)}</div>
+    ${requestsBlock(emp.requests, false)}
+    ${leaveYears(emp, "al")}`;
+}
+function adminLeavesOld(emp, s, m){
   const used = s.used.slice();
   const extra = s.extra.items.concat(m.rewards).sort(sortByDate);
   const cuts = m.cuts.map(c => ({ date: c.date, reason: "Cut — 8h short time", days: 1 }));
@@ -1208,7 +1432,7 @@ function attModel(emp){
     ? srv.history.map(h => ({ d: parseDate(h.date), work: num(h.work), required: num(h.required), ot: num(h.ot), short: num(h.short), adj: !!h.adj, note: h.note || "" })).filter(h => h.d)
     : days.filter(x => x.final && !x.preStart && x.d >= histFrom).map(x => ({ d: x.d, work: x.work, required: x.required, ot: x.ot, short: x.short }));
 
-  const m = { days, byKey, recs, leaveMap, months, earned, rewards, cuts, otHistory, first, today,
+  const m = { emp, days, byKey, recs, leaveMap, months, earned, rewards, cuts, otHistory, first, today,
     balance: months.length ? months[months.length - 1].carryOut : 0,
     todayDay: byKey.get(tk) || makeDay(today, null, leaveMap.get(tk), { today: true }) };
   _models.set(emp, m);
@@ -1330,11 +1554,13 @@ function dayRow(day, opts = {}){
     </div>`;
 }
 
-function progressRing(pct, color, centerTop, centerSub){
+function progressRing(pct, color, centerTop, centerSub, live){
   const R = 52, C = 2 * Math.PI * R, p = Math.max(0, Math.min(1, pct));
   return `
-    <div class="ring sm">
+    <div class="ring sm${live ? " live" : ""}">
       <svg viewBox="0 0 120 120">
+        ${live ? `<g class="orbit"><circle cx="60" cy="60" r="58.5" fill="none" stroke-width="1.2" stroke-dasharray="1.5 6"/></g>
+        <g class="sweep"><circle cx="60" cy="60" r="${R}" fill="none" stroke-width="11" stroke-linecap="round" pathLength="100" stroke-dasharray="7 93"/></g>` : ""}
         <circle class="track" cx="60" cy="60" r="${R}" fill="none" stroke-width="11"/>
         <circle class="prog" cx="60" cy="60" r="${R}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round"
           stroke-dasharray="${C}" stroke-dashoffset="${C}" data-target="${C * (1 - p)}"/>
@@ -1444,7 +1670,7 @@ function mountDaily(m, el){
     const pct = req ? shown / req : (t.work ? 1 : 0);
     const ring = t.off && !t.r
       ? progressRing(0, "var(--green)", "Off", t.holiday ? "Holiday" : "Sunday")
-      : progressRing(pct, pct >= 1 ? "var(--green)" : "var(--blue)", fmtMin(shown), req ? `of ${fmtMin(req)}` : zeroLabel(t));
+      : progressRing(pct, pct >= 1 ? "var(--green)" : "var(--blue)", fmtMin(shown), req ? `of ${fmtMin(req)}` : zeroLabel(t), t.kind === "live" && t.workingNow);
     el.innerHTML = `
       <div class="navrow">
         <button type="button" class="nb" data-d="-1" aria-label="Previous day">‹</button>
@@ -1580,6 +1806,104 @@ function earnedRow(e){
       <span class="badge${cut ? " red" : ""}">${cut ? "−1" : "+1"}</span>
     </div>`;
 }
+/* ---------- OVERTIME STATEMENT (bank statement jaisa) ----------
+   Har mahina: opening balance (server) -> har din +/− -> 8h par leave -> closing.
+   Server (Attendance.gs runMonth) jaisa hi hisaab; aakhir mein server ke closing se milaya jata hai. */
+function otStatement(m, emp){
+  const srv = emp && emp.overtime && Array.isArray(emp.overtime.months) ? emp.overtime : null;
+  if(!srv || !srv.months.length) return [];
+  const PER = ATT.PER_LEAVE, start = ATT.OT_START, today = ymd(m.today);
+  const smap = new Map(srv.months.map(x => [x.month, x]));
+  const adj = (srv.adj || []);
+  const first = srv.months.map(x => x.month).filter(k => k >= start.slice(0, 7)).sort()[0];
+  if(!first) return [];
+  const out = [];
+  let carry = 0;
+  for(let key = first; key <= today.slice(0, 7); key = (() => { const [y, mo] = key.split("-").map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`; })()){
+    const sv = smap.get(key);
+    const opening = sv ? num(sv.carryIn) : carry;
+    const items = [];
+    m.days.forEach(x => {
+      const k = ymd(x.d);
+      if(k.slice(0, 7) !== key || k < start || k > today) return;
+      if(x.final) items.push({ k, day: x, amt: Math.round(num(x.ot) - (ATT.SHORT_REDUCES_OVERTIME ? num(x.short) : 0)), counted: true });
+      else if(["live", "incomplete", "absent", "leave", "notyet"].includes(x.kind)) items.push({ k, day: x, amt: 0, counted: false });
+    });
+    adj.filter(a => a.month === key).forEach(a => items.push({ k: a.date, adj: a, amt: Math.round(num(a.minutes)), counted: true }));
+    items.sort((a, b) => a.k < b.k ? -1 : a.k > b.k ? 1 : 0);
+    let bal = opening;
+    const rows = [];
+    items.forEach(it => {
+      if(it.counted) bal += it.amt;
+      rows.push({ ...it, bal });
+      while(bal >= PER){ bal -= PER; rows.push({ k: it.k, event: "earned", amt: -PER, bal }); }
+      while(bal <= -PER){ bal += PER; rows.push({ k: it.k, event: "cut", amt: PER, bal }); }
+    });
+    const srvClose = sv ? num(sv.carryOut) : null;
+    if(srvClose != null && sv.status === "Final" && Math.round(srvClose - bal)){        // band mahina: office ka pakka total hi chalta hai
+      const d = Math.round(srvClose - bal); bal = srvClose;
+      rows.push({ k: ymd(new Date(+key.slice(0, 4), +key.slice(5, 7), 0)), closeFix: true, amt: d, counted: true, bal });
+    }
+    const closing = bal;
+    out.push({ key, start: parseDate(key + "-01"), status: sv ? sv.status : "Running", opening, rows, closing,
+      diff: srvClose == null ? 0 : Math.round(srvClose - closing),
+      ot: rows.filter(r => r.counted && r.amt > 0).reduce((t, r) => t + r.amt, 0),
+      short: -rows.filter(r => r.counted && r.amt < 0).reduce((t, r) => t + r.amt, 0),
+      earned: rows.filter(r => r.event === "earned").length, cut: rows.filter(r => r.event === "cut").length });
+    carry = srvClose == null ? closing : srvClose;
+  }
+  return out.reverse();                                   // naya mahina upar
+}
+function stRowText(r){
+  if(r.event === "earned") return { t: "+1 extra leave earned", s: "8h of overtime moved to your leaves" };
+  if(r.event === "cut") return { t: "−1 paid leave cut", s: "8h of short time taken from your leaves" };
+  if(r.adj) return { t: "Adjustment by HR", s: r.adj.reason || "Correction" };
+  if(r.closeFix) return { t: "Month-close total", s: `This month was closed and locked with this total. Today's day-by-day recount (after later minute-rounding fixes) differs by ${fmtMin(r.amt)}${r.amt > 0 ? " — in your favour" : ""}.` };
+  const x = r.day;
+  if(!r.counted){
+    if(x.kind === "live" || x.kind === "notyet") return { t: "Today — still running", s: "Added to the balance when the day ends" };
+    if(x.kind === "incomplete") return { t: "No check-out — not counted", s: "Tell HR the check-out time so this day is counted" };
+    if(x.kind === "leave") return { t: "Leave", s: "No hours required" };
+    return { t: "Absent — not counted", s: "No check-in and no leave" };
+  }
+  const bits = [`Worked ${fmtMin(x.work)}`, x.required ? `required ${fmtMin(x.required)}` : (x.off ? "off day: all of it is overtime" : "nothing required")];
+  if(num(x.lateRelief) >= 1) bits.push(`late relief ${fmtMin(x.lateRelief)}`);
+  if(num(x.relief) >= 1) bits.push(`half-day relief ${fmtMin(x.relief)}`);
+  else if(x.halfDay) bits.push("half day");
+  return { t: r.amt > 0 ? "Overtime" : r.amt < 0 ? "Short time" : "Exactly on time", s: bits.join(" · ") };
+}
+function statementHtml(m, emp){
+  const st = otStatement(m, emp);
+  if(!st.length) return `<div class="alist"><p class="empty-note">Your overtime statement will appear here once your days are counted.</p></div>`;
+  return `
+    <div class="stmt-top">
+      <div><small>Balance now</small><b class="${tone(m.balance)}">${Math.round(m.balance) ? signed(m.balance) : "0m"}</b></div>
+      <div><small>Rule</small><span>+8h = 1 extra leave · −8h = 1 paid leave cut · the rest carries to next month</span></div>
+    </div>
+    ${st.map((mo, i) => `
+    <details class="stmt" ${i === 0 ? "open" : ""}>
+      <summary>
+        <span class="st-m"><b>${esc(monthLabel(mo.start))}</b><small>${mo.status === "Final" ? "Closed" : "Running"}</small></span>
+        <span class="st-io"><small>Opening</small><b class="${tone(mo.opening)}">${Math.round(mo.opening) ? signed(mo.opening) : "0m"}</b></span>
+        <span class="st-io"><small>Closing</small><b class="${tone(mo.closing)}">${Math.round(mo.closing) ? signed(mo.closing) : "0m"}</b></span>
+        ${I.chev}
+      </summary>
+      <div class="st-sum"><span>Overtime <b class="pos">+${fmtMin(mo.ot)}</b></span><span>Short <b class="neg">−${fmtMin(mo.short)}</b></span>${mo.earned ? `<span>Leaves earned <b class="pos">+${mo.earned}</b></span>` : ""}${mo.cut ? `<span>Leaves cut <b class="neg">−${mo.cut}</b></span>` : ""}</div>
+      <div class="st-table">
+        <div class="st-row st-open"><span class="st-d">—</span><span class="st-x"><b>Opening balance</b><small>${mo === st[st.length - 1] ? "Start of overtime counting" : "Carried from last month"}</small></span><span class="st-a"></span><span class="st-b ${tone(mo.opening)}">${Math.round(mo.opening) ? signed(mo.opening) : "0m"}</span></div>
+        ${mo.rows.map((r, j) => { const tx = stRowText(r), d = parseDate(r.k), click = r.day && r.counted !== undefined && !r.event && !r.adj;
+          return `<div class="st-row${r.event ? " st-ev " + r.event : ""}${r.adj || r.closeFix ? " st-adj" : ""}${!r.counted && !r.event && !r.adj ? " st-nc" : ""}${click ? " click" : ""}" ${click ? `data-day="${r.k}"` : ""} style="animation-delay:${Math.min(j, 30) * 18}ms">
+            <span class="st-d"><b>${d ? d.getDate() : ""}</b><small>${d ? dayName(d) : ""}</small></span>
+            <span class="st-x"><b>${esc(tx.t)}</b><small>${esc(tx.s)}</small></span>
+            <span class="st-a ${r.event ? "" : tone(r.amt)}">${r.event ? (r.event === "earned" ? "−8h" : "+8h") : r.counted ? (r.amt ? signed(r.amt) : "0m") : "—"}</span>
+            <span class="st-b ${tone(r.bal)}">${Math.round(r.bal) ? signed(r.bal) : "0m"}</span></div>`; }).join("")}
+        <div class="st-row st-close"><span class="st-d">=</span><span class="st-x"><b>Closing balance</b><small>${mo.status === "Final" ? "Carried to next month" : "So far this month"}</small></span><span class="st-a"></span><span class="st-b ${tone(mo.closing)}">${Math.round(mo.closing) ? signed(mo.closing) : "0m"}</span></div>
+      </div>
+      ${mo.diff ? `<p class="pnote neg">The office record for this month differs by ${signed(mo.diff)}. HR has been notified to check it.</p>` : ""}
+    </details>`).join("")}
+    <p class="att-note">Every counted day is listed with its effect on your balance, like a bank statement. Tap a day to see how it was calculated.</p>`;
+}
+
 function mountOvertime(m, el, openDay){
   const weeks = [];
   const ws0 = weekStart(m.today);
@@ -1593,8 +1917,9 @@ function mountOvertime(m, el, openDay){
   const totalLeaves = m.earned.length;
   el.innerHTML = `
     ${nextLeavePanel(m)}
-    ${segmented("otSeg", "Overtime history", `Leave history <span class="pill">${totalLeaves}</span>`)}
-    <div id="otHist">
+    ${segmented("otSeg", "Statement", "By week", `Leaves <span class="pill">${totalLeaves}</span>`)}
+    <div id="otStmt">${statementHtml(m, m.emp)}</div>
+    <div id="otHist" hidden>
       ${weeks.map(w => {
         const net = w.t.ot - (ATT.SHORT_REDUCES_OVERTIME ? w.t.short : 0);
         return `
@@ -1614,7 +1939,7 @@ function mountOvertime(m, el, openDay){
       <div class="list">${m.earned.slice().reverse().map(earnedRow).join("") || `<p class="empty-note">No extra or cut leaves yet.</p>`}</div>
       <p class="att-note">Balance +8h = 1 extra leave. Balance −8h = 1 paid leave cut. Short time is taken from overtime first. The rest carries forward. This history is saved permanently.</p>
     </div>`;
-  wireSegmented("otSeg", ["otHist", "otEarned"]);
+  wireSegmented("otSeg", ["otStmt", "otHist", "otEarned"]);
   el.querySelectorAll(".arow.click").forEach(r => r.onclick = () => openDay(parseDate(r.dataset.day)));
 }
 
@@ -1640,57 +1965,51 @@ function mountHours(m, el){
 }
 
 /* ---------- LEAVES ---------- */
-function viewLeaves(emp, s, m){
-  const extraItems = s.extra.items.concat(m.rewards).sort(sortByDate);
+function leaveHero(s){
   return `
     <div class="widget">
       ${ring(s)}
       <div class="legend">
-        <div class="legend-row"><span class="sw" style="background:linear-gradient(135deg,var(--blue),var(--purple))"></span><span class="lbl">Used</span><span class="val">${s.usedCount}</span></div>
+        <div class="legend-row"><span class="sw" style="background:color-mix(in srgb,var(--text) 25%,transparent)"></span><span class="lbl">${s.year ? `${s.year}: ${s.carried ? `10 ${s.carried < 0 ? "−" : "+"} ${Math.abs(s.carried)} carried` : "annual"}` : "Annual"}</span><span class="val">${s.opening != null ? s.opening : ANNUAL_LEAVES}</span></div>
         <div class="legend-row"><span class="sw" style="background:var(--green)"></span><span class="lbl">Extra earned</span><span class="val">${s.extraAll ? "+" + s.extraAll : 0}</span></div>
-        <div class="legend-row"><span class="sw" style="background:color-mix(in srgb,var(--text) 25%,transparent)"></span><span class="lbl">Total available</span><span class="val">${s.total}</span></div>
+        ${s.otCut ? `<div class="legend-row"><span class="sw" style="background:var(--red)"></span><span class="lbl">Cut (short time)</span><span class="val">−${s.otCut}</span></div>` : ""}
+        <div class="legend-row"><span class="sw" style="background:linear-gradient(135deg,var(--blue),var(--purple))"></span><span class="lbl">Used${s.emUsed ? ` · ${s.emUsed} emergency` : ""}</span><span class="val">${s.usedCount}</span></div>
+        ${s.pending ? `<div class="legend-row"><span class="sw" style="background:var(--orange)"></span><span class="lbl">Waiting</span><span class="val">${s.pending}</span></div>` : ""}
+        ${s.ledger ? `<div class="legend-row nexty"><span class="sw" style="background:var(--teal)"></span><span class="lbl">On 1 Jan ${s.year + 1}</span><span class="val count-up" data-to="${LVR_ANNUAL() + s.ledger.current.closing}">0</span></div>` : ""}
       </div>
-    </div>
-    <div class="apanel">
-      <div class="lv-rows">
-        <div><span>Annual leaves</span><b>${ANNUAL_LEAVES}</b></div>
-        <div><span>Extra — worked on off day</span><b class="pos">+${s.extra.count}</b></div>
-        <div><span>Extra — from overtime</span><b class="pos">+${s.otRewards}</b></div>
-        ${s.otCut ? `<div><span>Cut — short time (8h each)</span><b class="neg">−${s.otCut}</b></div>` : ""}
-        <div><span>Leaves used</span><b>${s.usedCount ? "−" + s.usedCount : 0}</b></div>
-        <div class="tot"><span>${s.remaining < 0 ? "Over limit" : "Leaves available"}</span><b class="${s.remaining < 0 ? "neg" : ""}">${s.remaining}</b></div>
-      </div>
-    </div>
-    ${nextLeavePanel(m)}
-    ${requestsBlock(emp.requests)}
-    ${segmented("lvSeg", `Leaves taken <span class="pill">${s.used.length}</span>`, `Extra earned <span class="pill">${s.extraAll}</span>`)}
-    <div id="paneUsed">${leaveList(s.used, "used")}</div>
-    <div id="paneExtra" hidden>${extraItems.length || !s.extraAll
-        ? leaveList(extraItems, "extra")
-        : `<div class="list"><p class="empty-note">${s.extraAll} extra leave(s) earned.</p></div>`}</div>`;
+    </div>`;
 }
-
-/* Chutti ki requests (#absence) + status: Waiting / Approved / Rejected */
-const REQ_ST = { Approved: ["✅ Approved", ""], Rejected: ["❌ Rejected", "red"], Waiting: ["⏳ Waiting", "neutral"], Unclear: ["❓ Date unclear", "neutral"], Cancelled: ["🗑 Cancelled", "neutral"] };
-function requestsBlock(list){
-  if(!list || !list.length) return "";
-  return `
-    <div class="sub-h">Leave requests <span class="pill">${list.length}</span></div>
-    <div class="list">${list.map((r, i) => {
-      const st = REQ_ST[r.status] || REQ_ST.Waiting;
-      const when = shortDateOf(String(r.posted || "").slice(0, 10));
-      const days = (r.dates || []).map(shortDateOf).join(", ");
-      const who = r.status === "Waiting" ? "Waiting for approval" : r.status === "Unclear" ? "Date not clear — edit your Slack message with the exact date"
-        : r.status === "Cancelled" ? "Message deleted" : `${esc(r.status)} by ${esc(r.by || "—")}`;
-      return `
-      <div class="list-item" style="animation-delay:${Math.min(i, 12) * 30}ms">
-        <div class="li-body">
-          <div class="li-title">${esc(r.text || "Leave request")}</div>
-          <div class="li-sub">${r.type && r.type !== "Leave" ? `${esc(r.type)} · ` : ""}Asked ${esc(when)}${days ? ` · ${r.type && r.type !== "Leave" ? "Date" : "Leave"}: ${esc(days)}` : ""} · ${who}</div>
-        </div>
-        <span class="badge ${st[1]}">${st[0]}</span>
-      </div>`;
-    }).join("")}</div>`;
+function viewLeaves(emp, s, m){
+  if(emp.ignore) return `<div class="list"><p class="empty-note">Leaves are not tracked for your account.</p></div>`;
+  const L = ledgerOf(emp);
+  return `<div class="lv-cols"><div class="lv-a">
+    ${apply.ok ? `<div class="ok-note">✅ ${esc(apply.ok)}</div>` : ""}
+    ${leaveHero(s)}
+    ${L ? `<div class="ap-duo" id="apOpen" ${apply.open ? "hidden" : ""}>
+      <button type="button" class="duo main" data-t="Leave"><b>Apply leave</b><span>${LVR.NOTICE} days notice</span></button>
+      <button type="button" class="duo em" data-t="Emergency"><b>Emergency</b><span>${L.current.emergencyLeft} left this year</span></button>
+    </div>
+    <div id="applyBox"></div>` : ""}
+    ${requestsBlock(emp.requests, true)}
+    ${nextLeavePanel(m)}
+    </div><div class="lv-b">
+    ${L ? leaveYears(emp, "lv") : `${segmented("lvSeg", `Leaves taken <span class="pill">${s.used.length}</span>`, `Extra earned <span class="pill">${s.extraAll}</span>`)}
+    <div id="paneUsed">${leaveList(s.used, "used")}</div>
+    <div id="paneExtra" hidden>${leaveList(s.extra.items.concat(m.rewards).sort(sortByDate), "extra")}</div>`}
+    </div></div>`;
+}
+function wireLeaves(emp){
+  if(emp.ignore) return;
+  if(!ledgerOf(emp)){ if($("lvSeg")) wireSegmented("lvSeg", ["paneUsed", "paneExtra"]); return; }
+  wireLeaveYears(emp, "lv");
+  const ob = $("apOpen");
+  if(ob) ob.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
+    Object.assign(apply, { open: true, ok: "", type: b.dataset.t, month: null, msg: "", anim: true }); apply.sel.clear();
+    ob.hidden = true; const n = document.querySelector(".ok-note"); if(n) n.remove();
+    renderApply(emp); $("applyBox").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  renderApply(emp);
+  document.querySelectorAll("#vLeaves [data-cancel]").forEach(b => b.onclick = () => cancelRequest(emp, b.dataset.cancel, b));
 }
 
 /* Admin: attendance issues (Slack messages jo samajh nahi aaye, check out bhool gaye, etc.) */
@@ -1708,4 +2027,251 @@ function issuesBlock(issues){
         ${x.link ? `<a class="badge ${x.severity === "ERROR" ? "red" : "neutral"}" href="${esc(x.link)}" target="_blank" rel="noopener">Open</a>` : `<span class="badge ${x.severity === "ERROR" ? "red" : "neutral"}">${esc(x.severity)}</span>`}
       </div>`).join("")}</div>
     <p class="att-note">Fix in Google Sheet → "Raw Log" tab (Manual Type / Manual Time), or tick “Resolved” in the "Issues" tab.</p>`;
+}
+
+/* =========================================================
+   LEAVES v2 — saal ba saal hisaab (server "ledger") + website se apply (calendar)
+   Server (Apps Script Leaves.gs) hi hisaab karta hai; website sirf dikhati hai.
+   Rules: har saal 10 + pichle saal ka bacha (minus bhi) · normal leave aaj + 7 din se ·
+          emergency aaj se 3 din peeche tak, saal mein 5 (10 ke andar) · reason lazmi
+   ========================================================= */
+const LVR = { NOTICE: 7, BACK: 0, EMERGENCY: 5, MAX_DAYS: 15, AHEAD: 370, FIRST_YEAR: 2026 };
+const ledgerOf = emp => (emp && emp.ledger && Array.isArray(emp.ledger.years) && emp.ledger.current) ? emp.ledger : null;
+const pkToday = () => { const p = new Date(Date.now() + ATT.TZ_OFFSET * 60000); return new Date(p.getUTCFullYear(), p.getUTCMonth(), p.getUTCDate()); };
+const sgnN = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
+const daysTxt = n => `${n} day${n === 1 ? "" : "s"}`;
+const isWebReq = r => r && (r.web || String(r.key || "").indexOf("web-") === 0);
+const reqTypeLabel = r => r.type === "Emergency" ? "Emergency leave" : r.type === "Leave" ? "Leave" : (r.type || "Leave");
+
+/* Saal ki statement (bank statement jaisa) */
+function yearStatement(r, curYear){
+  const nextOpen = LVR_ANNUAL() + r.closing;
+  return `
+    <div class="apanel ystate">
+      <div class="lv-rows">
+        <div><span>Annual leaves ${r.year}</span><b>${r.annual}</b></div>
+        ${r.year > LVR.FIRST_YEAR ? `<div><span>Carried from ${r.year - 1}</span><b class="${r.carried < 0 ? "neg" : r.carried > 0 ? "pos" : ""}">${sgnN(r.carried)}</b></div>` : ""}
+        ${r.extra ? `<div><span>Extra — off day / added by admin</span><b class="pos">+${r.extra}</b></div>` : ""}
+        ${r.earned ? `<div><span>Extra — from overtime (8h each)</span><b class="pos">+${r.earned}</b></div>` : ""}
+        ${r.cut ? `<div><span>Cut — short time (8h each)</span><b class="neg">−${r.cut}</b></div>` : ""}
+        <div><span>Leaves taken${r.emergencyUsed ? ` <small class="muted">· emergency ${r.emergencyUsed}/${LVR.EMERGENCY}</small>` : ""}</span><b>${r.taken ? "−" + r.taken : 0}</b></div>
+        <div class="tot"><span>${r.year < curYear ? `Carried to ${r.year + 1}` : r.closing < 0 ? "Over limit" : "Leaves left"}</span><b class="${r.closing < 0 ? "neg" : ""}">${r.closing}</b></div>
+      </div>
+      ${r.pending ? `<p class="pnote">⏳ ${daysTxt(r.pending)} waiting for approval (not counted yet).</p>` : ""}
+      ${r.year >= curYear ? `<p class="pnote">On 1 January ${r.year + 1}: ${LVR_ANNUAL()} ${r.closing < 0 ? "− " + Math.abs(r.closing) : "+ " + r.closing} = <b class="${nextOpen < LVR_ANNUAL() ? "neg" : ""}">${nextOpen} leaves</b>${r.year === curYear ? " (if nothing changes)" : ""}.</p>` : ""}
+    </div>`;
+}
+const LVR_ANNUAL = () => 10;
+
+/* Saal ki har entry: li hui leave, overtime se mili, kati, extra */
+function yearItems(r){
+  const its = (r.items || []).slice().sort((a, b) => (a.date || "0") < (b.date || "0") ? 1 : -1);
+  if(!its.length) return `<div class="list"><p class="empty-note">Nothing in ${r.year} yet.</p></div>`;
+  const kindTxt = { taken: "Leave taken", earned: "Earned from overtime", cut: "Cut — 8h short time", extra: "Extra leave" };
+  return `<div class="list">${its.map((i, n) => {
+    const em = i.kind === "taken" && i.emergency;
+    const label = i.kind === "taken" ? String(i.label || "").replace(/^Emergency:\s*/i, "") : i.label;
+    return `
+    <div class="list-item" style="animation-delay:${Math.min(n, 14) * 25}ms">
+      ${i.date ? calBadge(i.date, i.delta > 0) : `<div class="cal green"><span class="m">Extra</span><span class="d">+</span></div>`}
+      <div class="li-body">
+        <div class="li-title">${esc(label || kindTxt[i.kind])}</div>
+        <div class="li-sub">${em ? `<b class="neg">Emergency</b> · ` : ""}${esc(kindTxt[i.kind])}${i.date ? " · " + esc(fmtLong(i.date)) : ""}</div>
+      </div>
+      <span class="badge ${i.delta < 0 ? "red" : ""}">${sgnN(i.delta)}</span>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+/* Saal ke tabs: sab se naya pehle */
+function leaveYears(emp, prefix){
+  const L = ledgerOf(emp); if(!L) return "";
+  const rows = L.years.slice().reverse();
+  const id = prefix + "Year";
+  return `
+    <div class="sub-h">Leave history by year</div>
+    ${rows.length > 1 ? segmented(id, ...rows.map(r => `${r.year}${r.year === L.year ? " · now" : ""}`)) : ""}
+    ${rows.map((r, i) => `<div id="${prefix}Y${r.year}" ${i ? "hidden" : ""}>${yearStatement(r, L.year)}${yearItems(r)}</div>`).join("")}`;
+}
+function wireLeaveYears(emp, prefix){
+  const L = ledgerOf(emp); if(!L) return;
+  const rows = L.years.slice().reverse();
+  if(rows.length > 1 && $(prefix + "Year")) wireSegmented(prefix + "Year", rows.map(r => prefix + "Y" + r.year));
+}
+
+/* Requests (website + purani Slack wali) */
+const REQ_ST = { Approved: ["✅ Approved", ""], Rejected: ["❌ Rejected", "red"], Waiting: ["⏳ Waiting", "neutral"], Unclear: ["❓ Date unclear", "neutral"], Cancelled: ["🗑 Cancelled", "neutral"] };
+function requestsBlock(list, canCancel){
+  if(!list || !list.length) return "";
+  return `
+    <div class="sub-h">${canCancel ? "My requests" : "Leave requests"} <span class="pill">${list.length}</span></div>
+    <div class="list">${list.map((r, i) => {
+      const st = REQ_ST[r.status] || REQ_ST.Waiting;
+      const when = shortDateOf(String(r.posted || "").slice(0, 10));
+      const days = (r.dates || []).map(shortDateOf).join(", ");
+      const text = String(r.text || "").replace(/^Emergency:\s*/i, "");
+      const who = r.status === "Waiting" ? "Waiting for approval" : r.status === "Unclear" ? "Date not clear — edit your Slack message with the exact date"
+        : r.status === "Cancelled" ? (isWebReq(r) ? "Cancelled" : "Message deleted") : `${esc(r.status)} by ${esc(r.by || "—")}`;
+      const cancel = canCancel && r.status === "Waiting" && isWebReq(r) ? `<button type="button" class="mini-btn" data-cancel="${esc(r.key)}">Cancel</button>` : "";
+      return `
+      <div class="list-item" style="animation-delay:${Math.min(i, 12) * 30}ms">
+        <div class="li-body">
+          <div class="li-title">${r.type === "Emergency" ? `<span class="tag red">Emergency</span> ` : r.type && r.type !== "Leave" ? `<span class="tag">${esc(r.type)}</span> ` : ""}${esc(text || "Leave request")}</div>
+          <div class="li-sub">${days ? `${esc(days)} · ` : ""}Asked ${esc(when)} · ${who}${r.over ? ` · <b class="neg">over balance</b>` : ""}</div>
+        </div>
+        <div class="req-side"><span class="badge ${st[1]}">${st[0]}</span>${cancel}</div>
+      </div>`;
+    }).join("")}</div>`;
+}
+
+/* ---------------- APPLY (calendar) ---------------- */
+const apply = { open: false, type: "Leave", sel: new Set(), month: null, reason: "", msg: "", ok: "", confirm: false, busy: false };
+function applyCreds(){ return session ? { id: session.id, pass: session.pass } : (savedLogin("ot-emp") || {}); }
+
+/* kaun si date kis haal mein: off / taken / pending */
+function busyDates(emp){
+  const m = new Map();
+  (emp.leaves || []).forEach(l => { const d = parseDate(l.date); if(d) m.set(ymd(d), "taken"); });
+  (emp.requests || []).forEach(r => {
+    if((r.type !== "Leave" && r.type !== "Emergency") || (r.status !== "Waiting" && r.status !== "Approved")) return;
+    (r.dates || []).forEach(d => { if(!m.has(d)) m.set(d, r.status === "Waiting" ? "pending" : "taken"); });
+  });
+  return m;
+}
+function applyLimits(){
+  const t = pkToday();
+  return { today: t, min: apply.type === "Leave" ? addDays(t, LVR.NOTICE) : addDays(t, -LVR.BACK), max: addDays(t, LVR.AHEAD) };
+}
+/* chunay hue din ke baad har saal kitni bachengi */
+function applyPreview(emp){
+  const L = ledgerOf(emp), sel = [...apply.sel].sort();
+  const byYear = {};
+  sel.forEach(d => { const y = +d.slice(0, 4); byYear[y] = (byYear[y] || 0) + 1; });
+  const out = [];
+  let carryDelta = 0;
+  (L ? L.years : []).forEach(r => {
+    const n = byYear[r.year] || 0;
+    const left = r.closing - r.pending + carryDelta;
+    const after = left - n;
+    if(n || r.year === (sel.length ? +sel[0].slice(0, 4) : L.year)) out.push({ year: r.year, n, left, after, emUsed: r.emergencyUsed });
+    carryDelta -= n + r.pending;          // is saal ki li hui agle saal ki opening bhi kam karti hai
+  });
+  Object.keys(byYear).forEach(y => { if(!out.some(o => o.year === +y)){ const last = L && L.years[L.years.length - 1]; const left = (last ? LVR_ANNUAL() + last.closing : LVR_ANNUAL()) + carryDelta; out.push({ year: +y, n: byYear[y], left, after: left - byYear[y], emUsed: 0 }); } });
+  return { sel, byYear, rows: out.sort((a, b) => a.year - b.year), over: out.some(o => o.n && o.after < 0) };
+}
+
+function calendarHtml(emp){
+  const lim = applyLimits(), busy = busyDates(emp);
+  if(!apply.month) apply.month = new Date(lim.min.getFullYear(), lim.min.getMonth(), 1);
+  const ms = apply.month, me = new Date(ms.getFullYear(), ms.getMonth() + 1, 0);
+  const canPrev = ms > new Date(lim.min.getFullYear(), lim.min.getMonth(), 1);
+  const canNext = me < lim.max;
+  const cells = [];
+  const lead = (ms.getDay() + 6) % 7;                         // Monday pehle
+  for(let i = 0; i < lead; i++) cells.push(`<span class="cd blank"></span>`);
+  for(let d = new Date(ms); d <= me; d = addDays(d, 1)){
+    const k = ymd(d), off = isOffDate(d), st = busy.get(k);
+    const out = d < lim.min || d > lim.max;
+    const sel = apply.sel.has(k);
+    const cls = ["cd", off ? "off" : "", st || "", out ? "out" : "", sel ? "sel" : "", k === ymd(lim.today) ? "today" : ""].filter(Boolean).join(" ");
+    const can = !off && !st && !out;
+    const title = off ? (ATT.HOLIDAYS[k] ? "Holiday: " + ATT.HOLIDAYS[k] : "Sunday — off") : st === "taken" ? "Leave already taken" : st === "pending" ? "Request waiting" : out ? (d < lim.min ? (apply.type === "Leave" ? `Normal leave: from ${shortDate(lim.min)} (7 days notice)` : "Past date") : "Too far ahead") : "";
+    cells.push(`<button type="button" class="${cls}" ${can ? `data-d="${k}"` : "disabled"} title="${esc(title)}"><b>${d.getDate()}</b>${st ? `<i></i>` : ""}</button>`);
+  }
+  return `
+    <div class="calbox${apply.anim ? " anim" : ""}">
+      <div class="cal-head">
+        <button type="button" class="cal-nav" data-nav="-1" ${canPrev ? "" : "disabled"} aria-label="Previous month">‹</button>
+        <b>${esc(monthLabel(ms))}</b>
+        <button type="button" class="cal-nav" data-nav="1" ${canNext ? "" : "disabled"} aria-label="Next month">›</button>
+      </div>
+      <div class="cal-grid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => `<span class="cw">${x}</span>`).join("")}${cells.join("")}</div>
+      <div class="cal-key"><span><i class="k sel"></i>Selected</span><span><i class="k taken"></i>Leave</span><span><i class="k pending"></i>Waiting</span><span><i class="k off"></i>Off day</span></div>
+    </div>`;
+}
+
+function applyHtml(emp){
+  const L = ledgerOf(emp), lim = applyLimits();
+  const cur = L ? L.current : null;
+  const emLeft = cur ? cur.emergencyLeft : LVR.EMERGENCY;
+  const pv = applyPreview(emp);
+  const n = pv.sel.length;
+  const emYearUsed = y => { const r = L && L.years.find(x => x.year === y); return r ? r.emergencyUsed : 0; };
+  const emErr = apply.type === "Emergency" ? Object.keys(pv.byYear).map(Number).find(y => emYearUsed(y) + pv.byYear[y] > LVR.EMERGENCY) : null;
+  const ready = n && apply.reason.trim().length >= 3 && !emErr && !apply.busy;
+  return `
+    <div class="apply-card${apply.anim ? " anim" : ""}">
+      <div class="ap-head"><b>Apply for leave</b><button type="button" class="mini-btn ghost" id="apClose">Close</button></div>
+      ${segmented("apType", "Leave", `Emergency <span class="pill">${emLeft} left</span>`)}
+      <p class="pnote ap-rule">${apply.type === "Leave"
+        ? `Normal leave must be applied at least <b>${LVR.NOTICE} days</b> in advance — first date you can pick: <b>${esc(shortDate(lim.min))}</b>. For something urgent, choose <b>Emergency</b>.`
+        : `Emergency leave can be taken from <b>today</b> onward (not a past date). Only <b>${LVR.EMERGENCY} per year</b>, and they are part of your ${LVR_ANNUAL()} leaves.`}</p>
+      ${calendarHtml(emp)}
+      <div class="ap-sel">${n ? `<b>${daysTxt(n)} selected:</b> ${pv.sel.map(d => `<span class="dchip" data-un="${d}">${esc(shortDateOf(d))} ✕</span>`).join(" ")}` : `<span class="muted">Tap the date(s) on the calendar.</span>`}</div>
+      <label class="ap-label" for="apReason">Reason <span class="neg">*</span></label>
+      <textarea id="apReason" maxlength="300" rows="3" placeholder="Why do you need this leave? (required)">${esc(apply.reason)}</textarea>
+      ${n ? `<div class="bal ap-bal">${pv.rows.map(o => `
+        <div><span>Leaves left ${o.year}${o.n ? "" : " (now)"}</span><b>${o.left}</b></div>
+        ${o.n ? `<div class="hl"><span>After this request (${daysTxt(o.n)})</span><b class="${o.after < 0 ? "neg" : ""}">${o.after}</b></div>` : ""}`).join("")}
+        ${apply.type === "Emergency" ? Object.keys(pv.byYear).map(y => `<div><span>Emergency used ${y}</span><b class="${emYearUsed(+y) + pv.byYear[y] > LVR.EMERGENCY ? "neg" : ""}">${emYearUsed(+y) + pv.byYear[y]} / ${LVR.EMERGENCY}</b></div>`).join("") : ""}
+      </div>` : ""}
+      ${emErr ? `<div class="notice"><span class="dot"></span>Only ${LVR.EMERGENCY} emergency leaves per year (${emErr}: ${emYearUsed(emErr)} used).</div>` : ""}
+      ${pv.over && n ? `<div class="warn-note">⚠️ <b>Your paid leaves are used up.</b> If you have an emergency you can still take this leave, but it will be deducted from next year's leaves — or you will have to cover it with overtime (every 8h overtime = 1 leave).</div>` : ""}
+      ${apply.msg ? `<div class="notice"><span class="dot"></span>${esc(apply.msg)}</div>` : ""}
+      <button type="button" class="primary" id="apSend" ${ready ? "" : "disabled"}>${apply.busy ? `<span class="spinner"></span>Sending…` : pv.over && n ? "I understand — send request" : "Send request"}</button>
+      <p class="pnote">The CEO / HR get it on Slack. You will get the answer in your Slack DM and in #absence.</p>
+    </div>`;
+}
+
+function renderApply(emp){
+  const box = $("applyBox"); if(!box) return;
+  if(!apply.open){ box.innerHTML = ""; return; }
+  box.innerHTML = applyHtml(emp);
+  apply.anim = false;                                  // sirf khulte waqt animation, har click par nahi
+  const seg = $("apType");
+  if(apply.type === "Emergency"){ seg.dataset.active = "1"; seg.style.setProperty("--i", "1"); seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.i === "1")); }
+  seg.querySelectorAll("button").forEach(b => b.onclick = () => {
+    const t = b.dataset.i === "1" ? "Emergency" : "Leave"; if(t === apply.type) return;
+    apply.type = t; apply.msg = ""; apply.month = null;
+    const lim = applyLimits(); [...apply.sel].forEach(k => { const d = parseDate(k); if(d < lim.min) apply.sel.delete(k); });
+    renderApply(emp);
+  });
+  box.querySelectorAll(".cd[data-d]").forEach(b => b.onclick = () => {
+    const k = b.dataset.d;
+    if(apply.sel.has(k)) apply.sel.delete(k);
+    else if(apply.sel.size >= LVR.MAX_DAYS){ apply.msg = `You can select at most ${LVR.MAX_DAYS} days in one request.`; renderApply(emp); return; }
+    else apply.sel.add(k);
+    apply.msg = ""; renderApply(emp);
+  });
+  box.querySelectorAll(".dchip[data-un]").forEach(c => c.onclick = () => { apply.sel.delete(c.dataset.un); renderApply(emp); });
+  box.querySelectorAll(".cal-nav").forEach(b => b.onclick = () => { apply.month = new Date(apply.month.getFullYear(), apply.month.getMonth() + Number(b.dataset.nav), 1); renderApply(emp); });
+  const ta = $("apReason");
+  ta.oninput = () => { apply.reason = ta.value; const s = $("apSend"); const pv = applyPreview(emp); if(s && !apply.busy) s.disabled = !(pv.sel.length && ta.value.trim().length >= 3); };
+  $("apClose").onclick = () => { apply.open = false; renderApply(emp); const b = $("apOpen"); if(b) b.hidden = false; };
+  $("apSend").onclick = () => sendApply(emp);
+}
+
+async function sendApply(emp){
+  if(apply.busy) return;
+  const pv = applyPreview(emp);
+  apply.busy = true; apply.msg = ""; renderApply(emp);
+  const c = applyCreds();
+  const res = await api({ action: "applyLeave", id: c.id, pass: c.pass, type: apply.type, dates: pv.sel, reason: apply.reason.trim(), confirmOver: pv.over || apply.confirm });
+  apply.busy = false;
+  if(res && res.needConfirm){ apply.confirm = true; apply.msg = "Your paid leaves are used up for " + (res.overYears || []).join(", ") + ". Press the button again to send it anyway (it will be deducted from next year's leaves, or covered by overtime)."; renderApply(emp); return; }
+  if(!res || !res.ok){ apply.msg = (res && res.error) || "Could not send. Please try again."; renderApply(emp); return; }
+  const sent = pv.sel.length;
+  Object.assign(apply, { open: false, sel: new Set(), reason: "", msg: "", confirm: false, month: null, type: "Leave" });
+  apply.ok = `Request sent (${daysTxt(sent)}). The CEO / HR will decide on Slack — you will get the answer in your DM and in #absence.`;
+  if(res.employee){ rememberLogin("ot-emp-data", res.employee); if(session) session.sig = sigOf(res.employee); showEmployee(res.employee); }
+}
+
+async function cancelRequest(emp, key, btn){
+  if(!btn.dataset.armed){ btn.dataset.armed = "1"; btn.textContent = "Tap again to cancel"; btn.classList.add("armed"); setTimeout(() => { if(btn.isConnected && btn.dataset.armed){ delete btn.dataset.armed; btn.textContent = "Cancel"; btn.classList.remove("armed"); } }, 4000); return; }
+  btn.disabled = true; btn.textContent = "Cancelling…";
+  const c = applyCreds();
+  const res = await api({ action: "cancelLeave", id: c.id, pass: c.pass, key });
+  if(!res || !res.ok){ btn.disabled = false; delete btn.dataset.armed; btn.textContent = (res && res.error) || "Could not cancel"; return; }
+  apply.ok = "Request cancelled.";
+  if(res.employee){ rememberLogin("ot-emp-data", res.employee); if(session) session.sig = sigOf(res.employee); showEmployee(res.employee); }
 }
