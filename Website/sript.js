@@ -400,7 +400,7 @@ window.addEventListener("DOMContentLoaded", () => {
    (Slack message -> ~1 minute mein Sheet -> 30 second mein yahan) */
 const REFRESH_MS = 30 * 1000;      // har 30 second naya data check
 let session = null;
-const sigOf = e => JSON.stringify([e.attendance, e.overtime, e.leaves, e.extraLeaves, e.extraManual, e.requests, e.ledger && e.ledger.years, ATT.HOLIDAYS]);
+const sigOf = e => JSON.stringify([e.attendance, e.overtime, e.leaves, e.extraLeaves, e.extraManual, e.requests, e.ledger && e.ledger.years, ATT.HOLIDAYS, e.trips]);
 function startAutoRefresh(id, pass, emp){
   const first = !session;
   session = { id, pass, sig: sigOf(emp) };          // sirf memory mein, kahin save nahi hota
@@ -530,7 +530,7 @@ function todayInfo(m){
   }
   if(t.final) return { text: `Checked out${t.lastOut ? " · " + t.lastOut : ""}${late}`, cls: "info", key: "out" };
   if(t.kind === "leave") return { text: "On leave", cls: "mute", key: "leave" };
-  if(t.kind === "off") return { text: t.holiday ? "Holiday · " + t.holiday : "Weekly off", cls: "mute", key: "off" };
+  if(t.kind === "off") return { text: t.trip ? "Trip · " + t.trip : t.holiday ? "Holiday · " + t.holiday : "Weekly off", cls: "mute", key: "off" };
   if(t.kind === "notyet") return { text: "Not checked in" + (t.late === "Informed" ? " · Late (informed)" : t.late === "Approved" ? " · Late (approved)" : ""), cls: "bad", key: "notin" };
   return { text: "No record", cls: "mute", key: "notin" };
 }
@@ -643,9 +643,9 @@ function monthReq(m, mo){
   const c = { days: 0, counted: 0, leave: 0, incomplete: 0, absent: 0, today: 0, upcoming: 0, nodata: 0 };
   if(!mo) return c;
   for(let d = new Date(mo.start); d <= mo.end; d = addDays(d, 1)){
-    if(isOffDate(d)) continue;
-    c.days++;
     const x = dayAt(m, d);
+    if(x.off) continue;                                       // Sunday / holiday / us ka company trip
+    c.days++;
     if(x.final) c.counted++;
     else if(x.kind === "leave") c.leave++;
     else if(x.kind === "incomplete") c.incomplete++;
@@ -1516,14 +1516,15 @@ const KIND = {
   leave: "Leave", off: "Weekly off", absent: "No check-in", notyet: "Not checked in", upcoming: "", nodata: ""
 };
 /* Label when no hours are required that day: Holiday / Sunday / Leave (never "Sunday" on a weekday) */
-const zeroLabel = d => d.holiday ? "Holiday" : d.off ? "Sunday" : d.kind === "leave" ? "Leave" : d.halfDay ? "Half day" : "Off";
-const kindText = d => d.holiday && d.kind === "off" ? "Holiday" : d.holiday && d.kind === "offWorked" ? "Holiday · Worked" : KIND[d.kind];
+const zeroLabel = d => d.trip ? "Trip" : d.holiday ? "Holiday" : d.off ? "Sunday" : d.kind === "leave" ? "Leave" : d.halfDay ? "Half day" : "Off";
+const kindText = d => d.trip && d.kind === "off" ? "Trip" : d.trip && d.kind === "offWorked" ? "Trip · Worked" : d.holiday && d.kind === "off" ? "Holiday" : d.holiday && d.kind === "offWorked" ? "Holiday · Worked" : KIND[d.kind];
 const LIVE_TEXT = { "Working now": "Working", "On break": "On break", "At namaz": "At namaz", "Half day": "Half day (checked out)" };
 
 /* Ek din ka record banao (attendance, leave, off, absent…) */
 function makeDay(d, r, leave, flags){
-  const off = isOffDate(d);
-  const day = { d, key: ymd(d), off, holiday: ATT.HOLIDAYS[ymd(d)] || "", r, leave, isToday: !!flags.today, preStart: ymd(d) < ATT.OT_START,
+  const hol = ATT.HOLIDAYS[ymd(d)] || "", trip = hol ? "" : (flags.trip || "");   // company trip: sirf us employee ke liye off
+  const off = isOffDate(d) || !!trip;
+  const day = { d, key: ymd(d), off, holiday: hol || trip, trip, r, leave, isToday: !!flags.today, preStart: ymd(d) < ATT.OT_START,
     work: 0, brk: 0, namaz: 0, ot: 0, short: 0, required: 0, net: 0, final: false };
   if(r){
     Object.assign(day, { work: r.work, brk: r.brk, namaz: r.namaz, firstIn: r.firstIn, lastOut: r.lastOut, late: r.late || "",
@@ -1592,6 +1593,7 @@ function attModel(emp){
     recs.set(ymd(d), { ...r, work: num(r.work), brk: num(r.brk), namaz: num(r.namaz), ot: num(r.ot), short: num(r.short),
       required: r.required == null || r.required === "" ? null : num(r.required), openSince: num(r.openSince) });
   });
+  const trips = emp.trips || {};
   const leaveMap = new Map();
   getUsed(emp).forEach(l => { const d = parseDate(l.date); if(d) leaveMap.set(ymd(d), l); });
 
@@ -1602,7 +1604,7 @@ function attModel(emp){
   if(first){
     for(let d = new Date(first); d <= today; d = addDays(d, 1)){
       const k = ymd(d);
-      const day = makeDay(d, recs.get(k), leaveMap.get(k), { today: k === tk });
+      const day = makeDay(d, recs.get(k), leaveMap.get(k), { today: k === tk, trip: trips[k] });
       days.push(day); byKey.set(k, day);
     }
   }
@@ -1642,9 +1644,9 @@ function attModel(emp){
     ? srv.history.map(h => ({ d: parseDate(h.date), work: num(h.work), required: num(h.required), ot: num(h.ot), short: num(h.short), adj: !!h.adj, note: h.note || "" })).filter(h => h.d)
     : days.filter(x => x.final && !x.preStart && x.d >= histFrom).map(x => ({ d: x.d, work: x.work, required: x.required, ot: x.ot, short: x.short }));
 
-  const m = { emp, days, byKey, recs, leaveMap, months, earned, rewards, cuts, otHistory, first, today,
+  const m = { emp, trips, days, byKey, recs, leaveMap, months, earned, rewards, cuts, otHistory, first, today,
     balance: months.length ? months[months.length - 1].carryOut : 0,
-    todayDay: byKey.get(tk) || makeDay(today, null, leaveMap.get(tk), { today: true }) };
+    todayDay: byKey.get(tk) || makeDay(today, null, leaveMap.get(tk), { today: true, trip: trips[tk] }) };
   _models.set(emp, m);
   return m;
 }
@@ -1653,9 +1655,9 @@ function attModel(emp){
 function dayAt(m, d){
   const k = ymd(d);
   if(m.byKey.has(k)) return m.byKey.get(k);
-  if(d > m.today) return makeDay(d, null, m.leaveMap.get(k), { future: true });
+  if(d > m.today) return makeDay(d, null, m.leaveMap.get(k), { future: true, trip: (m.trips || {})[k] });
   if(k === ymd(m.today)) return m.todayDay;
-  return makeDay(d, null, m.leaveMap.get(k), { nodata: true });
+  return makeDay(d, null, m.leaveMap.get(k), { nodata: true, trip: (m.trips || {})[k] });
 }
 
 /* ---------- shared UI ---------- */
@@ -1793,7 +1795,7 @@ function breakRows(t, rows, label){
 function dayCalc(t){
   if(!t.r){
     const msg = t.kind === "leave" ? "On leave — no hours required."
-      : t.kind === "off" ? (t.holiday ? `Public holiday (${t.holiday}). If you work today, all hours count as overtime.` : "Sunday is the weekly off. If you work on Sunday, all hours count as overtime.")
+      : t.kind === "off" ? (t.trip ? `Company trip (${t.trip}) — an off day, no leave is cut. If you work, all hours count as overtime.` : t.holiday ? `Public holiday (${t.holiday}). If you work today, all hours count as overtime.` : "Sunday is the weekly off. If you work on Sunday, all hours count as overtime.")
       : t.kind === "notyet" ? "No check-in on Slack yet today."
       : t.kind === "upcoming" ? "This day has not come yet."
       : "No check-in found on Slack for this day.";
@@ -1822,7 +1824,7 @@ function dayCalc(t){
   }
   if(t.breakGrace >= 1) rows.push(`<div><span>Break grace: ${fmtMin(t.brk)} break counted as ${fmtMin(ATT.ALLOWED_BREAK)}</span><b class="pos">+${fmtMin(t.breakGrace)}</b></div>`);
   rows.push(`<div class="hl"><span>Worked${t.kind === "live" ? " so far" : ""}${t.namaz && ATT.NAMAZ_COUNTS_AS_WORK ? `<br><small>includes namaz ${fmtMin(t.namaz)}</small>` : ""}</span><b>${fmtMin(t.work)}</b></div>`);
-  rows.push(`<div><span>Required${t.off ? (t.holiday ? " (holiday — " + esc(t.holiday) + ")" : " (Sunday — weekly off)") : ""}</span><b>−${fmtMin(t.required)}</b></div>`);
+  rows.push(`<div><span>Required${t.off ? (t.trip ? " (company trip — " + esc(t.trip) + ")" : t.holiday ? " (holiday — " + esc(t.holiday) + ")" : " (Sunday — weekly off)") : ""}</span><b>−${fmtMin(t.required)}</b></div>`);
   if(t.lateRelief >= 1) rows.push(`<div><span>Late relief — ${t.late === "Approved" ? "approved late arrival (#absence, not counted in the 3)" : `posted "Late" (${t.lateNo} of ${ATT.LATE_RELIEF_PER_MONTH} this month)`}<br><small>Arrived ${fmtMin(t.lateBy)} late · added to hours (max ${fmtMin(ATT.LATE_RELIEF)})</small></span><b class="pos">+${fmtMin(t.lateRelief)}</b></div>`);
   else if(t.lateNo > ATT.LATE_RELIEF_PER_MONTH && t.final) rows.push(`<div><span>Posted "Late" — ${ordinal(t.lateNo)} time this month<br><small>Only ${ATT.LATE_RELIEF_PER_MONTH} late reliefs per month</small></span><b class="muted">No relief</b></div>`);
   let end, note = "";
@@ -1879,7 +1881,7 @@ function mountDaily(m, el){
     const liveNet = live ? Math.round(shown - req) : 0;
     const pct = req ? shown / req : (t.work ? 1 : 0);
     const ring = t.off && !t.r
-      ? progressRing(0, "var(--green)", "Off", t.holiday ? "Holiday" : "Sunday")
+      ? progressRing(0, "var(--green)", "Off", t.trip ? "Trip" : t.holiday ? "Holiday" : "Sunday")
       : progressRing(pct, pct >= 1 ? "var(--green)" : "var(--blue)", fmtMin(shown), req ? `of ${fmtMin(req)}` : zeroLabel(t), t.kind === "live" && t.workingNow);
     el.innerHTML = `
       <div class="navrow">
@@ -2409,12 +2411,12 @@ function calendarHtml(emp){
   const lead = (ms.getDay() + 6) % 7;                         // Monday pehle
   for(let i = 0; i < lead; i++) cells.push(`<span class="cd blank"></span>`);
   for(let d = new Date(ms); d <= me; d = addDays(d, 1)){
-    const k = ymd(d), off = isOffDate(d), st = busy.get(k);
+    const k = ymd(d), trip = (emp.trips || {})[k], off = isOffDate(d) || !!trip, st = busy.get(k);
     const out = d < lim.min || d > lim.max;
     const sel = apply.sel.has(k);
     const cls = ["cd", off ? "off" : "", st || "", out ? "out" : "", sel ? "sel" : "", k === ymd(lim.today) ? "today" : ""].filter(Boolean).join(" ");
     const can = !off && !st && !out;
-    const title = off ? (ATT.HOLIDAYS[k] ? "Holiday: " + ATT.HOLIDAYS[k] : "Sunday — off") : st === "taken" ? "Leave already taken" : st === "pending" ? "Request waiting" : out ? (d < lim.min ? (apply.type === "Leave" ? `Normal leave: from ${shortDate(lim.min)} (7 days notice)` : "Past date") : "Too far ahead") : "";
+    const title = off ? (ATT.HOLIDAYS[k] ? "Holiday: " + ATT.HOLIDAYS[k] : trip ? "Company trip: " + trip : "Sunday — off") : st === "taken" ? "Leave already taken" : st === "pending" ? "Request waiting" : out ? (d < lim.min ? (apply.type === "Leave" ? `Normal leave: from ${shortDate(lim.min)} (7 days notice)` : "Past date") : "Too far ahead") : "";
     cells.push(`<button type="button" class="${cls}" ${can ? `data-d="${k}"` : "disabled"} title="${esc(title)}"><b>${d.getDate()}</b>${st ? `<i></i>` : ""}</button>`);
   }
   return `
@@ -2861,7 +2863,9 @@ async function dutyPage(box){
   if(dutyState.list) draw();
   else box.innerHTML = `<div class="sub-h">Duty timing</div><div class="list"><p class="empty-note"><span class="spinner"></span> Loading…</p></div>`;
   if(dutyState.open) return;                                       // form khula hai: list baad mein
-  const r = await api({ action: "adminDuty", op: "list", user: adminSess.user, pass: adminSess.pass });
+  const [r, tr] = await Promise.all([api({ action: "adminDuty", op: "list", user: adminSess.user, pass: adminSess.pass }),
+    api({ action: "adminTrip", op: "list", user: adminSess.user, pass: adminSess.pass })]);
+  if(tr && tr.ok) tripState.data = tr;
   if(tok !== dutyState.tok || dutyState.open) return;
   if(!r || !r.ok){ if(!dutyState.list) box.innerHTML = `<div class="sub-h">Duty timing</div><div class="list"><p class="empty-note">${esc((r && r.error) || "Could not load the timings.")}</p></div>`; return; }
   dutyState.list = r; draw();
@@ -2893,6 +2897,8 @@ function dutyDraw(box){
       Change the <b>office timing</b> for everyone, or give one person an own timing below.</p>
     ${dutyState.msg && Date.now() < dutyState.msgUntil ? `<div class="ok-note">✅ ${esc(dutyState.msg)}</div>` : ""}
     <div class="dt-list dt-office">${row(L.office, 0)}</div>
+    <div class="sub-h trip-h">🧳 Trips &amp; off days <button type="button" class="mini-btn" id="tripNew" ${tripState.open ? "hidden" : ""}>+ Plan a trip</button></div>
+    <div id="tripBox"></div>
     <div class="sub-h">Employees</div>
     <div class="dt-list">${L.people.map((p, i) => row(p, i + 1)).join("")}</div>`;
   box.querySelectorAll(".dt-chg").forEach(b => b.onclick = () => {
@@ -2904,6 +2910,7 @@ function dutyDraw(box){
   box.querySelectorAll(".dt-rm").forEach(b => b.onclick = () => { dutyState.open = { op: "remove", id: b.dataset.id, row: +b.dataset.row, from: b.dataset.from }; dutyDraw(box); });
   const fb = box.querySelector(".dt-formbox");
   if(fb) dutyForm(fb, box);
+  tripDraw(box);
 }
 function dutyForm(fb, box){
   const o = dutyState.open, L = dutyState.list, g = L.grace || 10;
@@ -3085,3 +3092,117 @@ function tpOpen(inp){
 }
 function tpClose(){ document.querySelectorAll(".tp-layer").forEach(w => { if(w._key) document.removeEventListener("keydown", w._key); w.remove(); }); }
 new MutationObserver(() => tpEnhance(document)).observe(document.documentElement, { childList: true, subtree: true });
+
+/* =========================================================
+   TRIPS & OFF DAYS — kuch ya sab log, from–to. Leave nahi katti, koi reminder nahi
+   (server: adminTrip — list / add / remove, pehle preview)
+   ========================================================= */
+const tripState = { data: null, open: null, msg: "", msgUntil: 0 };
+const tripRange = t => t.from === t.to ? dShort(t.from) : `${dShort(t.from)} – ${dShort(t.to)}`;
+function tripDraw(box){
+  const el = box.querySelector("#tripBox"); if(!el) return;
+  const D = tripState.data, today = (D && D.today) || (dutyState.list && dutyState.list.today) || "";
+  const nb = box.querySelector("#tripNew");
+  if(nb) nb.onclick = () => { tripState.open = { op: "add" }; tripDraw(box); nb.hidden = true; };
+  const items = D ? D.trips : null;
+  el.innerHTML = `
+    ${tripState.msg && Date.now() < tripState.msgUntil ? `<div class="ok-note">✅ ${esc(tripState.msg)}</div>` : ""}
+    ${tripState.open && tripState.open.op === "add" ? `<div class="trip-formbox"></div>` : ""}
+    <div class="trip-list">${!items ? `<p class="empty-note"><span class="spinner"></span> Loading…</p>`
+      : !items.length ? `<p class="empty-note">No trips planned. Press “+ Plan a trip” — on those days nobody needs to check in, no leave is cut and the bot sends no reminders.</p>`
+      : items.map((t, i) => {
+        const st = t.to < today ? "done" : t.from > today ? "up" : "now";
+        const open = tripState.open && tripState.open.op === "remove" && tripState.open.row === t.row;
+        return `<div class="trip-row ${st}${open ? " open" : ""}" style="animation-delay:${Math.min(i, 10) * 30}ms">
+          <div class="trip-main">
+            <span class="trip-ic">🧳</span>
+            <div class="trip-who"><b>${esc(t.title)}</b><small>${esc(tripRange(t))} · ${t.all ? "Everyone" : esc(t.people.join(", "))}${t.note ? " · " + esc(t.note) : ""}</small></div>
+            <span class="badge ${st === "now" ? "ok" : st === "up" ? "info" : "neutral"}">${st === "now" ? "On trip now" : st === "up" ? "Upcoming" : "Done"}</span>
+            ${open ? "" : `<button type="button" class="mini-btn ghost trip-rm" data-row="${t.row}">Cancel trip</button>`}
+          </div>
+          ${open ? `<div class="trip-formbox"></div>` : ""}
+        </div>`; }).join("")}</div>`;
+  el.querySelectorAll(".trip-rm").forEach(b => b.onclick = () => { tripState.open = { op: "remove", row: +b.dataset.row }; tripDraw(box); });
+  const fb = el.querySelector(".trip-formbox");
+  if(fb) tripForm(fb, box);
+}
+function tripForm(fb, box){
+  const o = tripState.open, D = tripState.data || { team: [], trips: [], today: "" };
+  const isAdd = o.op === "add", t = isAdd ? null : D.trips.find(x => x.row === o.row);
+  if(!isAdd && !t){ tripState.open = null; return; }
+  const tomorrow = D.today ? ymd(addDays(parseDate(D.today), 1)) : "";
+  const st = o.st || (o.st = { title: "", from: tomorrow, to: tomorrow, all: true, people: [], reason: "", preview: null, busy: false, msg: "" });
+  const body = () => isAdd
+    ? { action: "adminTrip", op: "add", user: adminSess.user, pass: adminSess.pass, title: st.title.trim(), from: st.from, to: st.to, all: st.all, people: st.people, reason: st.reason.trim() }
+    : { action: "adminTrip", op: "remove", user: adminSess.user, pass: adminSess.pass, row: t.row, reason: st.reason.trim() };
+  const close = () => { tripState.open = null; edDirty = false; const nb = box.querySelector("#tripNew"); if(nb) nb.hidden = false; tripDraw(box); };
+  const render = () => {
+    const P = st.preview;
+    fb.innerHTML = `<div class="dt-form trip-form">
+      <b>${isAdd ? "Plan a trip / off days" : `Cancel “${esc(t.title)}” (${esc(tripRange(t))})`}</b>
+      ${isAdd ? `
+      <div class="trip-fields">
+        <label class="wide"><small>Trip name</small><input type="text" class="tr-title" maxlength="60" placeholder="e.g. Murree trip" value="${esc(st.title)}"></label>
+        <label><small>First day</small><input type="date" class="tr-from" value="${esc(st.from)}"></label>
+        <label><small>Last day</small><input type="date" class="tr-to" value="${esc(st.to)}" min="${esc(st.from)}"></label>
+      </div>
+      <div class="trip-who-pick">
+        <small>Who is going</small>
+        <div class="ed-people">
+          <label class="ppl ${st.all ? "on" : ""}"><input type="checkbox" class="tr-all" ${st.all ? "checked" : ""}><span>Everyone</span></label>
+          ${D.team.map(id => `<label class="ppl ${st.all ? "dim" : ""}"><input type="checkbox" class="tr-p" value="${esc(id)}" ${!st.all && st.people.includes(id) ? "checked" : ""} ${st.all ? "disabled" : ""}><span>${esc(id)}</span></label>`).join("")}
+        </div>
+      </div>` : ""}
+      <textarea rows="2" maxlength="300" class="dt-reason tr-reason" placeholder="${isAdd ? "Note (optional) — e.g. Team trip to Murree" : "Reason (required) — e.g. Trip postponed"}">${esc(st.reason)}</textarea>
+      ${P ? `<div class="bal act-prev">
+          <div><span>Days</span><b>${esc(tripRange(P.trip))} · ${P.workDays} working day${P.workDays === 1 ? "" : "s"} ${isAdd ? "off" : "back to normal"}${P.days > P.workDays ? ` (${P.days - P.workDays} already off)` : ""}</b></div>
+          <div><span>People</span><b>${P.trip.all ? "Everyone" : esc(P.ids.join(", "))}</b></div>
+          <div><span>Leave</span><b>${isAdd ? "not cut — these are off days" : "unchanged"}</b></div>
+          <div><span>Reminders</span><b>${isAdd ? "none on these days" : "normal again"}</b></div>
+          ${P.changedCount ? P.changed.map(c => `<div><span>${esc(c.id)} · ${esc(dShort(c.day))}</span><b>${dutyDayTxt(c.before)} → ${dutyDayTxt(c.after)}</b></div>`).join("") : `<div><span>Past days</span><b>no change</b></div>`}
+        </div>
+        ${P.leaveClash && P.leaveClash.length ? `<div class="warn-note">⚠️ Already on leave on a trip day (that leave still counts — remove it from Edit attendance if needed): ${esc(P.leaveClash.join(", "))}</div>` : ""}` : ""}
+      ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
+      <div class="ed-acts">
+        <button type="button" class="mini-btn ghost tr-x">Close</button>
+        <button type="button" class="mini-btn tr-p-btn" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
+        <button type="button" class="primary tr-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : isAdd ? "Save & notify" : "Cancel trip & notify"}</button>
+      </div>
+      <p class="pnote tr-hint">${st.busy === "s" ? (P && P.changedCount ? `Recalculating ${P.changedCount} day(s) — about half a minute.` : "Saving…") : !P ? "Save first shows you exactly what changes." : "Ready — press the button again to save."}</p>
+    </div>`;
+    edDirty = true;
+    const q = c => fb.querySelector(c), changed = () => { st.preview = null; st.msg = ""; render(); };
+    if(isAdd){
+      q(".tr-title").oninput = e => { st.title = e.target.value; if(st.preview){ st.preview = null; q(".tr-hint").textContent = "Save first shows you exactly what changes."; } };
+      q(".tr-from").onchange = e => { st.from = e.target.value; if(!st.to || st.to < st.from) st.to = st.from; changed(); };
+      q(".tr-to").onchange = e => { st.to = e.target.value; changed(); };
+      q(".tr-all").onchange = e => { st.all = e.target.checked; changed(); };
+      fb.querySelectorAll(".tr-p").forEach(c => c.onchange = () => { st.people = [...fb.querySelectorAll(".tr-p:checked")].map(x => x.value); changed(); });
+    }
+    q(".tr-reason").oninput = e => { st.reason = e.target.value; };
+    q(".tr-x").onclick = close;
+    const preview = async () => {
+      if(isAdd && !st.title.trim()){ st.msg = "Write the trip name first (e.g. Murree trip)."; render(); q(".tr-title").focus(); return false; }
+      if(isAdd && !st.all && !st.people.length){ st.msg = "Choose who is going (or Everyone)."; render(); return false; }
+      st.busy = "p"; st.msg = ""; render();
+      const r = await api({ ...body(), preview: true }, 90000); st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check. Try again."; st.preview = null; } else st.preview = r;
+      render(); return !!(r && r.ok);
+    };
+    q(".tr-p-btn").onclick = preview;
+    q(".tr-s").onclick = async () => {
+      if(!isAdd && st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words)."; render(); q(".tr-reason").focus(); return; }
+      if(!st.preview){ if(await preview()){ const h = q(".tr-hint"); if(h) h.textContent = "👆 Check the changes above, then press the button again."; } return; }
+      st.busy = "s"; st.msg = ""; render();
+      const r = await api(body(), 150000); st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Refresh the page to check whether it was saved."; render(); return; }
+      if(r.trips) tripState.data = { ...tripState.data, trips: r.trips };
+      tripState.msg = `${isAdd ? "Trip saved" : "Trip cancelled"}: ${r.trip.title} (${tripRange(r.trip)}).` + (r.changedCount ? ` ${r.changedCount} day(s) recalculated.` : "")
+        + (r.dms && r.dms.length ? ` Slack DM sent to ${r.dms.join(", ")}.` : "");
+      tripState.msgUntil = Date.now() + 20000;
+      close();
+      if(adminSess){ adminSess.sig = ""; refreshAdmin(); }                   // employees ke calendar / ghante naye trip ke saath
+    };
+  };
+  render();
+}
