@@ -1795,7 +1795,7 @@ function breakRows(t, rows, label){
 function dayCalc(t){
   if(!t.r){
     const msg = t.kind === "leave" ? "On leave — no hours required."
-      : t.kind === "off" ? (t.trip ? `Company trip (${t.trip}) — an off day, no leave is cut. If you work, all hours count as overtime.` : t.holiday ? `Public holiday (${t.holiday}). If you work today, all hours count as overtime.` : "Sunday is the weekly off. If you work on Sunday, all hours count as overtime.")
+      : t.kind === "off" ? (t.trip ? `Company trip (${t.trip}) — an off day, no leave is cut.` : t.holiday ? `Public holiday (${t.holiday}). If you work today, all hours count as overtime.` : "Sunday is the weekly off. If you work on Sunday, all hours count as overtime.")
       : t.kind === "notyet" ? "No check-in on Slack yet today."
       : t.kind === "upcoming" ? "This day has not come yet."
       : "No check-in found on Slack for this day.";
@@ -2708,15 +2708,16 @@ async function edMount(box, id, day, opt){
               <div class="hl"><span>After saving</span><b>${sumTxt(st.preview.after)}</b></div>
             </div>
             ${st.preview.issues && st.preview.issues.length ? `<div class="warn-note">⚠️ ${st.preview.issues.map(esc).join("<br>")}</div>` : ""}
-          </div>` : ""}
+          </div><div class="ed-dm">${dmBlockHtml(st, st.preview)}</div>` : ""}
         ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
         <div class="ed-acts">
           <button type="button" class="mini-btn" id="edPrev" ${n && !st.busy ? "" : "disabled"}>${st.busy === "preview" ? `<span class="spinner"></span>Checking…` : `Preview${n ? " (" + n + ")" : ""}`}</button>
-          <button type="button" class="primary" id="edSave" ${st.busy ? "disabled" : ""}>${st.busy === "save" ? `<span class="spinner"></span>Saving & recalculating…` : "Save & notify employee"}</button>
+          <button type="button" class="primary" id="edSave" ${st.busy ? "disabled" : ""}>${st.busy === "save" ? `<span class="spinner"></span>Saving & recalculating…` : st.notify === false || (st.preview && st.preview.dmPreview && !st.preview.dmPreview.to.length) ? "Save (no message)" : "Save & notify employee"}</button>
         </div>
         ${st.busy === "save" ? `<p class="pnote">This takes about half a minute — the whole sheet is recalculated.</p>` : n ? `<p class="pnote ed-hint">${!st.preview ? "Save first shows you the new numbers." : st.reason.trim().length < 3 ? "Write the reason above to save." : "Ready — press Save."}</p>` : ""}
       </div>`;
-    const changed = () => { st.preview = null; st.msg = ""; st.done = null; render(); };
+    const changed = () => { st.preview = null; st.msg = ""; st.done = null; st.dmText = null; render(); };
+    const edDm = box.querySelector(".ed-dm"); if(edDm) wireDm(edDm, st, render);
     const x = box.querySelector("#edX"); if(x) x.onclick = () => edClose(box);
     box.querySelectorAll(".ed-flag[data-act]").forEach(b => b.onclick = () => actForm(box.querySelector("#edActBox"), {
       act: () => b.dataset.act, day: () => day, ids: () => [id],
@@ -2758,7 +2759,7 @@ async function edMount(box, id, day, opt){
       if(st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words), then press Save."; render(); box.querySelector("#edReason").focus(); return; }
       if(!st.preview){ if(await preview()){ const h = box.querySelector(".ed-hint"); if(h) h.textContent = "👆 Check the new numbers above, then press Save again."; } return; }
       st.busy = "save"; st.msg = ""; render();
-      const r = await api({ action: "adminEdit", user: adminSess.user, pass: adminSess.pass, id, day, ops: ops(), reason: st.reason.trim() }, 150000);
+      const r = await api({ action: "adminEdit", user: adminSess.user, pass: adminSess.pass, id, day, ops: ops(), reason: st.reason.trim(), ...dmBody(st) }, 150000);
       st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Open the day again to check whether it was saved."; render(); return; }
       const s = r.saved || r.after;
@@ -2801,17 +2802,18 @@ function actForm(box, cfg){
         ${st.preview ? `<div class="bal act-prev">
           ${st.preview.ids.map(id => `<div><span>${esc(id)}</span><b>${actSum(st.preview.people[id], a) || "✓"}</b></div>`).join("")}
           ${Object.keys(st.preview.skipped || {}).map(id => `<div class="muted"><span>${esc(id)}</span><b>skipped — ${esc(st.preview.skipped[id])}</b></div>`).join("")}
-          ${st.preview.note ? `<div><span>${esc(st.preview.note)}</span><b></b></div>` : ""}</div>` : ""}
+          ${st.preview.note ? `<div><span>${esc(st.preview.note)}</span><b></b></div>` : ""}</div>${dmBlockHtml(st, st.preview)}` : ""}
         ${st.done ? `<div class="ok-note">✅ ${esc(st.done)}</div>` : ""}
         ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
         <div class="ed-acts">
           <button type="button" class="mini-btn ghost act-x">Cancel</button>
           <button type="button" class="mini-btn act-p" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
-          <button type="button" class="primary act-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving & recalculating…` : "Save"}</button>
+          <button type="button" class="primary act-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving & recalculating…` : st.preview && st.preview.dmPreview && st.preview.dmPreview.to.length && st.notify !== false ? "Save & notify" : "Save"}</button>
         </div>
       </div>`;
     const ta = box.querySelector(".act-reason");
     ta.oninput = () => { st.reason = ta.value; };
+    wireDm(box, st, render);
     box.querySelector(".act-x").onclick = () => { box.innerHTML = ""; edDirty = false; if(cfg.onCancel) cfg.onCancel(); };
     const preview = async () => {
       if(!cfg.ids().length && !/^holiday/.test(cfg.act())){ st.msg = "Choose at least one employee."; render(); return false; }
@@ -2826,7 +2828,7 @@ function actForm(box, cfg){
       if(st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words), then press Save."; render(); box.querySelector(".act-reason").focus(); return; }
       if(!st.preview){ if(await preview()) { st.msg = "👆 Check the result above, then press Save again."; render(); } return; }
       st.busy = "s"; st.msg = ""; render();
-      const r = await api(body(), 150000); st.busy = false;
+      const r = await api({ ...body(), ...dmBody(st) }, 150000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — open the day again to check."; render(); return; }
       st.preview = r; st.done = `Saved for ${r.ids.join(", ")}.${r.dms && r.dms.length ? " Slack DM sent to " + r.dms.join(", ") + "." : ""}`;
       render(); edDirty = false;
@@ -2939,18 +2941,19 @@ function dutyForm(fb, box){
             ${office ? `<div><span>Applies to</span><b>${esc(P.affected.join(", ") || "nobody")}</b></div>${P.own.length ? `<div><span>Not changed (own timing)</span><b>${esc(P.own.join(", "))}</b></div>` : ""}` : ""}
             ${P.changedCount ? P.changed.map(c => `<div><span>${office ? esc(c.id) + " · " : ""}${esc(dShort(c.day))}</span><b>${dutyDayTxt(c.before)} → ${dutyDayTxt(c.after)}</b></div>`).join("") : `<div><span>Past days</span><b>no change</b></div>`}
           </div>
-          ${P.later && P.later.length ? `<div class="warn-note">A later change (from ${esc(P.later.join(", "))}) still applies after that date.</div>` : ""}` : ""}
+          ${P.later && P.later.length ? `<div class="warn-note">A later change (from ${esc(P.later.join(", "))}) still applies after that date.</div>` : ""}${dmBlockHtml(st, P)}` : ""}
         ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
         <div class="ed-acts">
           <button type="button" class="mini-btn ghost dt-x">Close</button>
           <button type="button" class="mini-btn dt-p" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
-          <button type="button" class="primary dt-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : "Save & notify " + esc(office ? "team" : o.id)}</button>
+          <button type="button" class="primary dt-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : P && P.dmPreview && (!P.dmPreview.to.length || st.notify === false) ? "Save (no message)" : "Save & notify " + esc(office ? "team" : o.id)}</button>
         </div>
         ${st.busy === "s" && P && P.changedCount ? `<p class="pnote">Recalculating ${P.changedCount} day(s) — about half a minute.</p>` : st.busy === "s" ? `<p class="pnote">Saving…</p>` : `<p class="pnote dt-hint">${!P ? "Save first shows you exactly what changes." : st.reason.trim().length < 3 ? "Write the reason above to save." : "Ready — press Save."}</p>`}
       </div>`;
     edDirty = true;
-    const changed = () => { st.preview = null; st.msg = ""; render(); };
+    const changed = () => { st.preview = null; st.msg = ""; st.dmText = null; render(); };
     const q = c => fb.querySelector(c);
+    wireDm(fb, st, render);
     if(isSet){
       q(".dt-from").onchange = e => { st.from = e.target.value; changed(); };
       q(".dt-wk").onchange = e => { st.wk = e.target.value; changed(); };
@@ -2973,7 +2976,7 @@ function dutyForm(fb, box){
       if(st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words), then press Save."; render(); fb.querySelector(".dt-reason").focus(); return; }
       if(!st.preview){ if(await preview()){ st.msg = ""; const h = fb.querySelector(".pnote.dt-hint"); if(h) h.textContent = "👆 Check the changes above, then press Save again."; } return; }
       st.busy = "s"; st.msg = ""; render();
-      const r = await api(body(), 150000); st.busy = false;
+      const r = await api({ ...body(), ...dmBody(st) }, 150000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Refresh the page to check whether it was saved."; render(); return; }
       if(r.people) dutyState.list = { ...dutyState.list, people: r.people, office: r.office, def: r.def, today: r.today };
       dutyState.msg = `${office ? "Office timing" : o.id}: ${o.op === "set" ? "new timing from " + dShort(r.from) : "change from " + dShort(r.from) + " cancelled"} — Mon–Thu ${t12(r.after.wk)}, Fri & Sat ${t12(r.after.fs)}.`
@@ -3161,17 +3164,18 @@ function tripForm(fb, box){
           <div><span>Reminders</span><b>${isAdd ? "none on these days" : "normal again"}</b></div>
           ${P.changedCount ? P.changed.map(c => `<div><span>${esc(c.id)} · ${esc(dShort(c.day))}</span><b>${dutyDayTxt(c.before)} → ${dutyDayTxt(c.after)}</b></div>`).join("") : `<div><span>Past days</span><b>no change</b></div>`}
         </div>
-        ${P.leaveClash && P.leaveClash.length ? `<div class="warn-note">⚠️ Already on leave on a trip day (that leave still counts — remove it from Edit attendance if needed): ${esc(P.leaveClash.join(", "))}</div>` : ""}` : ""}
+        ${P.leaveClash && P.leaveClash.length ? `<div class="warn-note">⚠️ Already on leave on a trip day (that leave still counts — remove it from Edit attendance if needed): ${esc(P.leaveClash.join(", "))}</div>` : ""}${dmBlockHtml(st, P)}` : ""}
       ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
       <div class="ed-acts">
         <button type="button" class="mini-btn ghost tr-x">Close</button>
         <button type="button" class="mini-btn tr-p-btn" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
-        <button type="button" class="primary tr-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : isAdd ? "Save & notify" : "Cancel trip & notify"}</button>
+        <button type="button" class="primary tr-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : (isAdd ? "Save" : "Cancel trip") + (P && P.dmPreview && P.dmPreview.to.length && st.notify !== false ? " & notify" : P ? " (no message)" : "")}</button>
       </div>
       <p class="pnote tr-hint">${st.busy === "s" ? (P && P.changedCount ? `Recalculating ${P.changedCount} day(s) — about half a minute.` : "Saving…") : !P ? "Save first shows you exactly what changes." : "Ready — press the button again to save."}</p>
     </div>`;
     edDirty = true;
-    const q = c => fb.querySelector(c), changed = () => { st.preview = null; st.msg = ""; render(); };
+    const q = c => fb.querySelector(c), changed = () => { st.preview = null; st.msg = ""; st.dmText = null; render(); };
+    wireDm(fb, st, render);
     if(isAdd){
       q(".tr-title").oninput = e => { st.title = e.target.value; if(st.preview){ st.preview = null; q(".tr-hint").textContent = "Save first shows you exactly what changes."; } };
       q(".tr-from").onchange = e => { st.from = e.target.value; if(!st.to || st.to < st.from) st.to = st.from; changed(); };
@@ -3194,7 +3198,7 @@ function tripForm(fb, box){
       if(!isAdd && st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words)."; render(); q(".tr-reason").focus(); return; }
       if(!st.preview){ if(await preview()){ const h = q(".tr-hint"); if(h) h.textContent = "👆 Check the changes above, then press the button again."; } return; }
       st.busy = "s"; st.msg = ""; render();
-      const r = await api(body(), 150000); st.busy = false;
+      const r = await api({ ...body(), ...dmBody(st) }, 150000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Refresh the page to check whether it was saved."; render(); return; }
       if(r.trips) tripState.data = { ...tripState.data, trips: r.trips };
       tripState.msg = `${isAdd ? "Trip saved" : "Trip cancelled"}: ${r.trip.title} (${tripRange(r.trip)}).` + (r.changedCount ? ` ${r.changedCount} day(s) recalculated.` : "")
@@ -3206,3 +3210,24 @@ function tripForm(fb, box){
   };
   render();
 }
+
+/* =========================================================
+   SLACK MESSAGE PREVIEW — har save se pehle: kis ko, kya text (badal bhi sakte hain), ya bilkul na bhejo
+   ========================================================= */
+function dmBlockHtml(st, P){
+  const d = P && P.dmPreview; if(!d) return "";
+  if(!d.to.length) return `<div class="dm-box none">💬 No Slack message will be sent.</div>`;
+  const off = st.notify === false, txt = st.dmText != null ? st.dmText : d.text;
+  return `<div class="dm-box${off ? " off" : ""}">
+    <label class="dm-head"><input type="checkbox" class="dm-send" ${off ? "" : "checked"}><span>💬 Slack message to <b>${esc(d.to.join(", "))}</b></span></label>
+    ${off ? `<p class="dm-offnote">No message will be sent.</p>` : `
+    <textarea class="dm-text" rows="${Math.min(9, txt.split("\n").length + 1)}" maxlength="3000">${esc(txt)}</textarea>
+    <small class="dm-help">You can change the text. ${d.to.length > 1 || /\{name\}/.test(txt) ? "<code>{name}</code> becomes each person's name. " : ""}${d.perPerson && st.dmText == null ? "Numbers shown are for the first person — each person gets their own. " : ""}${st.dmText != null ? `<button type="button" class="dm-reset">↺ Original text</button>` : ""}</small>`}
+  </div>`;
+}
+function wireDm(root, st, rerender){
+  const cb = root.querySelector(".dm-send"); if(cb) cb.onchange = () => { st.notify = cb.checked; rerender(); };
+  const ta = root.querySelector(".dm-text"); if(ta) ta.oninput = () => { st.dmText = ta.value; };
+  const rs = root.querySelector(".dm-reset"); if(rs) rs.onclick = () => { st.dmText = null; rerender(); };
+}
+const dmBody = st => ({ notify: st.notify !== false, ...(st.dmText != null && st.dmText.trim() ? { dmText: st.dmText } : {}) });
