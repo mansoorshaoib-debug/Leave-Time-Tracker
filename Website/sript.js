@@ -497,7 +497,7 @@ function renderAdmin(){
   const id = adminRoute();
   if(id && data[id]) adminEmployee(id); else adminHome();
 }
-const AD_TABS = ["ov", "at", "rq", "lv", "tm", "fd", "is"];
+const AD_TABS = ["ov", "at", "dt", "rq", "lv", "tm", "fd", "is"];
 const adminTabFromHash = () => { const h = location.hash.replace(/^#/, ""); return AD_TABS.includes(h) ? h : "ov"; };
 let adminGo = null;                       // adminHome ka tab badalne wala function (poora page dobara nahi banta)
 window.addEventListener("hashchange", () => {
@@ -694,6 +694,7 @@ const HXI = {
   out: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/></svg>`,
   bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>`,
   check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  duty: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2.5"/><path d="M3 9.5h13M7 3v4M12 3v4"/><circle cx="17.5" cy="16.5" r="4.5" fill="var(--hx-side,#0b1230)"/><path d="M17.5 14.6v2l1.4.9"/></svg>`,
   clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>`,
   chart: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="12" width="4" height="9" rx="1.5"/><rect x="10" y="7" width="4" height="14" rx="1.5"/><rect x="17" y="3" width="4" height="18" rx="1.5"/></svg>`,
   arrow: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`
@@ -776,6 +777,7 @@ function adminHome(){
         <div class="brand"><span class="logo-sq">${HXI.team}</span><span><b>OTHTECH <em>HR</em></b><small>People · Hours · Leaves</small></span></div>
         ${nav("ov", HXI.dash, "Dashboard")}
         ${nav("at", HXI.clock, "Edit attendance")}
+        ${nav("dt", HXI.duty, "Duty timing")}
         ${nav("rq", HXI.req, "Leave requests", waiting)}
         ${nav("lv", HXI.leave, `Leave balances`)}
         ${nav("tm", HXI.team, "Employees")}
@@ -817,14 +819,15 @@ function adminHome(){
         <div id="ahLeaves" hidden><div class="sub-h">Leave balances ${yr}</div>${teamLeaves(act, yr)}</div>
         <div id="ahFired" hidden><div class="sub-h">Fired employees</div>${firedList(fired)}</div>
         <div id="ahEdit" hidden></div>
+        <div id="ahDuty" hidden></div>
         <div id="ahIssues">${issuesBlock(adminIssues) || `<div class="list"><p class="empty-note">No attendance issues.</p></div>`}</div>
       </div>
     </div>`;
 
   box.querySelectorAll(".erow, .preq, .uprow, .hx-row").forEach(r => r.onclick = () => openEmp(r.dataset.id));
   /* sidebar: har button ek hissa dikhata hai */
-  const views = { ov: ["ahOverview"], at: ["ahEdit"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
-  const all6 = ["ahOverview", "ahEdit", "ahPending", "ahTeam", "ahLeaves", "ahFired", "ahIssues"];
+  const views = { ov: ["ahOverview"], at: ["ahEdit"], dt: ["ahDuty"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
+  const all6 = ["ahOverview", "ahEdit", "ahDuty", "ahPending", "ahTeam", "ahLeaves", "ahFired", "ahIssues"];
   const go = k => {
     adminTab = k;
     all6.forEach(id => { const el = $(id); if(el) el.hidden = !views[k].includes(id); });
@@ -832,6 +835,7 @@ function adminHome(){
     box.querySelectorAll("#adSide [data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === k));
     box.classList.toggle("hx-home", k === "ov");
     if(k === "at") edPage($("ahEdit"), all);
+    if(k === "dt") dutyPage($("ahDuty"));
     animateNumbers(box);
   };
   /* har tab ka apna #pata: browser / phone ka Back pichle tab par le jata hai */
@@ -1413,7 +1417,7 @@ async function refreshAdmin(){
     const q = $("empSearch") ? $("empSearch").value : "";
     const y = window.scrollY;
     data = d.employees; adminIssues = d.issues;
-    if(edDirty && !adminSess.keepEdit && document.querySelector(".apanel.ed")) return;   // admin abhi edit kar raha hai: naya data rakh lo, screen baad mein
+    if(edDirty && !adminSess.keepEdit && document.querySelector(".apanel.ed, .dt-form")) return;   // admin abhi edit kar raha hai: naya data rakh lo, screen baad mein
     renderAdmin();
     tabs.forEach(([id, i]) => { if(i && i !== "0" && $(id)) $(id).querySelector(`button[data-i="${i}"]`)?.click(); });
     if(q && $("empSearch")){ $("empSearch").value = q; $("empSearch").dispatchEvent(new Event("input")); }
@@ -2830,3 +2834,136 @@ function edFlagsHtml(info){
     <button type="button" class="ed-flag${f.leave ? " on" : ""}" data-act="${f.leave ? "leave_remove" : "leave_add"}">🌴 Leave${f.leave ? " · ON" : ""}</button>
   </div>`;
 }
+
+/* =========================================================
+   DUTY TIMING — har employee ka start time, ek date se aage
+   (server: adminDuty — list / set / remove, pehle preview)
+   ========================================================= */
+const dutyState = { list: null, open: null, msg: null, tok: 0 };
+const t12 = hm => { if(!hm) return "—"; const [h, m] = hm.split(":").map(Number); return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+const tPlus = (hm, n) => { const [h, m] = hm.split(":").map(Number); const t = h * 60 + m + n; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+const dShort = d => { const p = parseDate(d); return p ? p.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : d; };
+
+async function dutyPage(box){
+  if(!box) return;
+  const tok = ++dutyState.tok;
+  const draw = () => { if(tok === dutyState.tok && $("ahDuty") === box) dutyDraw(box); };
+  if(dutyState.list) draw();
+  else box.innerHTML = `<div class="sub-h">Duty timing</div><div class="list"><p class="empty-note"><span class="spinner"></span> Loading…</p></div>`;
+  if(dutyState.open) return;                                       // form khula hai: list baad mein
+  const r = await api({ action: "adminDuty", op: "list", user: adminSess.user, pass: adminSess.pass });
+  if(tok !== dutyState.tok || dutyState.open) return;
+  if(!r || !r.ok){ if(!dutyState.list) box.innerHTML = `<div class="sub-h">Duty timing</div><div class="list"><p class="empty-note">${esc((r && r.error) || "Could not load the timings.")}</p></div>`; return; }
+  dutyState.list = r; draw();
+}
+function dutyDraw(box){
+  const L = dutyState.list, g = L.grace || 10;
+  const row = (p, i) => {
+    const open = dutyState.open && dutyState.open.id === p.id, D = p.id === "Office" ? L.std : L.def;
+    return `
+    <div class="dt-row${open ? " open" : ""}" style="animation-delay:${Math.min(i, 12) * 30}ms">
+      <div class="dt-main">
+        <span class="avatar${p.id === "Office" ? " dt-oav" : ""}">${p.id === "Office" ? HXI.duty : esc(initials(p.id))}</span>
+        <div class="dt-who"><b>${p.id === "Office" ? "Office timing" : esc(p.id)}</b><small class="dt-src${/^(Office default|Standard)$/.test(p.source) ? "" : " own"}">${p.id === "Office" ? "Everyone without an own timing" + (p.source === "Standard" ? "" : " · " + esc(p.source.toLowerCase())) : esc(p.source === "Office default" ? "Office timing" : p.source)}</small></div>
+        <div class="dt-t"><small>Mon – Thu</small><b>${t12(p.wk)}</b><i>late after ${t12(tPlus(p.wk, g))}</i></div>
+        <div class="dt-t"><small>Fri &amp; Sat</small><b>${t12(p.fs)}</b><i>late after ${t12(tPlus(p.fs, g))}</i></div>
+        <button type="button" class="mini-btn dt-chg" data-id="${esc(p.id)}" ${open ? "hidden" : ""}>Change</button>
+      </div>
+      ${p.upcoming.map(u => `
+        <div class="dt-up"><span class="tag">From ${esc(dShort(u.from))}</span>
+          <span>Mon–Thu <b>${t12(u.wk || D.wk)}</b> · Fri &amp; Sat <b>${t12(u.fs || D.fs)}</b>${u.reason ? ` · <em>${esc(u.reason)}</em>` : ""}</span>
+          <button type="button" class="mini-btn ghost dt-rm" data-id="${esc(p.id)}" data-row="${u.row}" data-from="${esc(u.from)}">Cancel this</button></div>`).join("")}
+      ${p.history.length ? `<details class="dt-hist"><summary>History</summary>${p.history.map(h => `<div>From <b>${esc(dShort(h.from))}</b>: Mon–Thu ${t12(h.wk || D.wk)} · Fri &amp; Sat ${t12(h.fs || D.fs)}${h.reason ? ` · <em>${esc(h.reason)}</em>` : ""}</div>`).join("")}</details>` : ""}
+      ${open ? `<div class="dt-formbox"></div>` : ""}
+    </div>`;
+  };
+  box.innerHTML = `
+    <div class="sub-h">Duty timing</div>
+    <p class="pnote dt-intro">Late = more than ${g} minutes after the start time. A new timing starts from the date you choose — days before it keep the old timing.
+      Change the <b>office timing</b> for everyone, or give one person an own timing below.</p>
+    ${dutyState.msg && Date.now() < dutyState.msgUntil ? `<div class="ok-note">✅ ${esc(dutyState.msg)}</div>` : ""}
+    <div class="dt-list dt-office">${row(L.office, 0)}</div>
+    <div class="sub-h">Employees</div>
+    <div class="dt-list">${L.people.map((p, i) => row(p, i + 1)).join("")}</div>`;
+  box.querySelectorAll(".dt-chg").forEach(b => b.onclick = () => {
+    const p = b.dataset.id === "Office" ? L.office : L.people.find(x => x.id === b.dataset.id);
+    // form mein wohi jo asal mein set hai: khaali = office (ya standard) timing par chalta hai
+    const cur = /^Set from/.test(p.source) && p.history[0] ? p.history[0] : /^Employees tab/.test(p.source) ? p : { wk: "", fs: "" };
+    dutyState.open = { op: "set", id: p.id, wk: cur.wk || "", fs: cur.fs || "" }; dutyDraw(box);
+  });
+  box.querySelectorAll(".dt-rm").forEach(b => b.onclick = () => { dutyState.open = { op: "remove", id: b.dataset.id, row: +b.dataset.row, from: b.dataset.from }; dutyDraw(box); });
+  const fb = box.querySelector(".dt-formbox");
+  if(fb) dutyForm(fb, box);
+}
+function dutyForm(fb, box){
+  const o = dutyState.open, L = dutyState.list, g = L.grace || 10;
+  const office = o.id === "Office", who = office ? "everyone" : o.id;
+  const dflt = office ? L.std : L.def, dWord = office ? "standard" : "office timing";
+  const tomorrow = ymd(addDays(parseDate(L.today), 1));
+  const st = o.st || (o.st = { from: o.op === "set" ? tomorrow : o.from, wk: o.wk || "", fs: o.fs || "", reason: "", preview: null, busy: false, msg: "" });
+  const body = () => ({ action: "adminDuty", op: o.op, user: adminSess.user, pass: adminSess.pass, id: o.id, from: st.from, wk: st.wk, fs: st.fs, row: o.row, reason: st.reason.trim() });
+  const close = () => { dutyState.open = null; edDirty = false; dutyDraw(box); };
+  const render = () => {
+    const P = st.preview, isSet = o.op === "set";
+    fb.innerHTML = `
+      <div class="dt-form">
+        <b>${isSet ? (office ? "New office timing (everyone without an own timing)" : `New duty timing for ${esc(o.id)}`) : `Cancel the change from ${esc(dShort(o.from))}${office ? " (office timing)" : " for " + esc(o.id)}`}</b>
+        ${isSet ? `
+        <div class="dt-fields">
+          <label><small>Starts from</small><input type="date" class="dt-from" value="${esc(st.from)}"></label>
+          <label><small>Mon – Thu start</small><input type="time" class="dt-wk" value="${esc(st.wk)}"><i>${st.wk ? "late after " + t12(tPlus(st.wk, g)) : "empty = " + dWord + " (" + t12(dflt.wk) + ")"}</i></label>
+          <label><small>Fri &amp; Sat start</small><input type="time" class="dt-fs" value="${esc(st.fs)}"><i>${st.fs ? "late after " + t12(tPlus(st.fs, g)) : "empty = " + dWord + " (" + t12(dflt.fs) + ")"}</i></label>
+        </div>
+        <div class="dt-quick"><button type="button" class="chipbtn dt-def">${office ? `Back to standard (${t12(L.std.wk)} / ${t12(L.std.fs)})` : "Follow the office timing"}</button>${st.from < L.today ? `<span class="warn-inline">⚠️ Past date — those days will be recalculated.</span>` : st.from === L.today ? `<span class="warn-inline">Today is recalculated with the new timing.</span>` : ""}</div>` : ""}
+        <textarea rows="2" maxlength="300" class="dt-reason" placeholder="Reason (required) — e.g. University classes in the morning">${esc(st.reason)}</textarea>
+        ${P ? `<div class="bal act-prev">
+            <div><span>Now (${esc(P.before.source)})</span><b>Mon–Thu ${t12(P.before.wk)} · Fri &amp; Sat ${t12(P.before.fs)}</b></div>
+            <div class="hl"><span>From ${esc(dShort(P.from))}</span><b>Mon–Thu ${t12(P.after.wk)} · Fri &amp; Sat ${t12(P.after.fs)}</b></div>
+            ${office ? `<div><span>Applies to</span><b>${esc(P.affected.join(", ") || "nobody")}</b></div>${P.own.length ? `<div><span>Not changed (own timing)</span><b>${esc(P.own.join(", "))}</b></div>` : ""}` : ""}
+            ${P.changedCount ? P.changed.map(c => `<div><span>${office ? esc(c.id) + " · " : ""}${esc(dShort(c.day))}</span><b>${dutyDayTxt(c.before)} → ${dutyDayTxt(c.after)}</b></div>`).join("") : `<div><span>Past days</span><b>no change</b></div>`}
+          </div>
+          ${P.later && P.later.length ? `<div class="warn-note">A later change (from ${esc(P.later.join(", "))}) still applies after that date.</div>` : ""}` : ""}
+        ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
+        <div class="ed-acts">
+          <button type="button" class="mini-btn ghost dt-x">Close</button>
+          <button type="button" class="mini-btn dt-p" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
+          <button type="button" class="primary dt-s" ${P && st.reason.trim().length >= 3 && !st.busy ? "" : "disabled"}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : "Save & notify " + esc(office ? "team" : o.id)}</button>
+        </div>
+        ${st.busy === "s" && P && P.changedCount ? `<p class="pnote">Recalculating ${P.changedCount} day(s) — about half a minute.</p>` : !P ? `<p class="pnote">Press Preview to see exactly what changes before saving.</p>` : ""}
+      </div>`;
+    edDirty = true;
+    const changed = () => { st.preview = null; st.msg = ""; render(); };
+    const q = c => fb.querySelector(c);
+    if(isSet){
+      q(".dt-from").onchange = e => { st.from = e.target.value; changed(); };
+      q(".dt-wk").onchange = e => { st.wk = e.target.value; changed(); };
+      q(".dt-fs").onchange = e => { st.fs = e.target.value; changed(); };
+      q(".dt-def").onclick = () => { st.wk = ""; st.fs = ""; changed(); };
+    }
+    const ta = q(".dt-reason");
+    ta.oninput = () => { st.reason = ta.value; q(".dt-s").disabled = !(st.preview && st.reason.trim().length >= 3 && !st.busy); };
+    q(".dt-x").onclick = close;
+    q(".dt-p").onclick = async () => {
+      if(isSet && !st.from){ st.msg = "Choose the date the new timing starts from."; render(); return; }
+      st.busy = "p"; st.msg = ""; render();
+      const r = await api({ ...body(), preview: true }, 60000); st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check. Try again."; st.preview = null; } else st.preview = r;
+      render();
+    };
+    q(".dt-s").onclick = async () => {
+      st.busy = "s"; st.msg = ""; render();
+      const r = await api(body(), 150000); st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Refresh the page to check whether it was saved."; render(); return; }
+      if(r.people) dutyState.list = { ...dutyState.list, people: r.people, office: r.office, def: r.def, today: r.today };
+      dutyState.msg = `${office ? "Office timing" : o.id}: ${o.op === "set" ? "new timing from " + dShort(r.from) : "change from " + dShort(r.from) + " cancelled"} — Mon–Thu ${t12(r.after.wk)}, Fri & Sat ${t12(r.after.fs)}.`
+        + (r.changedCount ? ` ${r.changedCount} day(s) recalculated.` : "")
+        + (r.dms && r.dms.length ? ` Slack DM sent to ${r.dms.join(", ")}.` : office && !(r.affected || []).length ? "" : " No DM was sent (no Slack ID).");
+      dutyState.msgUntil = Date.now() + 20000;
+      dutyState.open = null; edDirty = false;
+      dutyDraw(box);
+      if(r.changedCount && adminSess){ adminSess.sig = ""; refreshAdmin(); }
+    };
+  };
+  render();
+}
+const dutyDayTxt = x => !x ? "No record" : `${esc(x.status)}${x.final ? (x.ot ? ` · <b class="pos">+${fmtMin(x.ot)}</b>` : x.short ? ` · <b class="neg">short ${fmtMin(x.short)}</b>` : "") : ""}${x.late === "Y" ? " · late" : x.late ? ` · late (${esc(x.late.toLowerCase())})` : ""}${x.lateRelief ? ` · relief ${fmtMin(x.lateRelief)}` : ""}`;
