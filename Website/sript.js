@@ -3046,7 +3046,9 @@ function tpOpen(inp){
   const fromPoint = e => {
     const r = svg.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
     let a = Math.atan2(x, -y) * 180 / Math.PI; if(a < 0) a += 360;
-    if(mode === "h"){ let v = Math.round(a / 30) % 12; if(v === 0) v = 12; const pm = h >= 12; h = (v % 12) + (pm ? 12 : 0); }
+    if(mode === "h"){ let v = Math.round(a / 30) % 12; if(v === 0) v = 12;
+      const pm = inp.dataset.quick ? (v === 12 || v < 6) : h >= 12;            // duty start: 6–11 = AM, 12–5 = PM (khud)
+      h = (v % 12) + (pm ? 12 : 0); }
     else m = Math.round(a / 6) % 60;
     draw();
   };
