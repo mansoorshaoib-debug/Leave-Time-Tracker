@@ -117,9 +117,9 @@ function summary(emp){
    Password ab server (Apps Script) par check hota hai.
    Browser ko sirf login karne wale ka data milta hai. */
 const NET_ERR = "Could not connect. Check your internet and try again.";
-async function api(body){
+async function api(body, waitMs){
   const ctl = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = ctl ? setTimeout(() => ctl.abort(), 40000) : null;     // atka hua request refresh na rok de
+  const timer = ctl ? setTimeout(() => ctl.abort(), waitMs || 40000) : null;     // atka hua request refresh na rok de
   try{
     const r = await fetch(API_URL, {
       method: "POST",
@@ -486,6 +486,7 @@ function checkAdmin(){
    --------------------------------------------------------- */
 const adminRoute = () => { let h = location.hash.replace(/^#/, ""); try{ h = decodeURIComponent(h); }catch(e){ return ""; } return h.indexOf("emp/") === 0 ? h.slice(4) : ""; };
 let listScroll = 0, openedFromList = false;
+let adminEditId = "";                     // admin kis employee ka page dekh raha hai (din edit ke liye)
 
 function showAdminData(){
   document.querySelectorAll(".login-only").forEach(el => el.hidden = true);
@@ -496,7 +497,7 @@ function renderAdmin(){
   const id = adminRoute();
   if(id && data[id]) adminEmployee(id); else adminHome();
 }
-const AD_TABS = ["ov", "rq", "lv", "tm", "fd", "is"];
+const AD_TABS = ["ov", "at", "rq", "lv", "tm", "fd", "is"];
 const adminTabFromHash = () => { const h = location.hash.replace(/^#/, ""); return AD_TABS.includes(h) ? h : "ov"; };
 let adminGo = null;                       // adminHome ka tab badalne wala function (poora page dobara nahi banta)
 window.addEventListener("hashchange", () => {
@@ -753,7 +754,7 @@ function adminHome(){
     const cur = m.months.length ? m.months[m.months.length - 1] : null;
     return { id, emp, m, s, today: todayInfo(m), cur, L: loanInfo(emp), rq: monthReq(m, cur), fired: emp.status === "Fired" };
   });
-  const act = all.filter(x => !x.fired && !x.emp.ignore), fired = all.filter(x => x.fired && !x.emp.ignore);   // Ignore (Usman / owner): panel mein nahi
+  const act = all.filter(x => !x.fired && !x.emp.ignore), fired = all.filter(x => x.fired);   // Ignore (Usman / owner): panel mein nahi · Fired: sab (Ignore wale bhi)
   const waiting = act.reduce((t, x) => t + (x.emp.requests || []).filter(r => r.status === "Waiting").length, 0);
   const yr = (act.find(x => x.s.year) || {}).s?.year || pkToday().getFullYear();
   const issuesN = (adminIssues || []).length;
@@ -774,6 +775,7 @@ function adminHome(){
       <nav class="side" id="adSide" aria-label="Admin sections">
         <div class="brand"><span class="logo-sq">${HXI.team}</span><span><b>OTHTECH <em>HR</em></b><small>People · Hours · Leaves</small></span></div>
         ${nav("ov", HXI.dash, "Dashboard")}
+        ${nav("at", HXI.clock, "Edit attendance")}
         ${nav("rq", HXI.req, "Leave requests", waiting)}
         ${nav("lv", HXI.leave, `Leave balances`)}
         ${nav("tm", HXI.team, "Employees")}
@@ -814,20 +816,22 @@ function adminHome(){
         </div>
         <div id="ahLeaves" hidden><div class="sub-h">Leave balances ${yr}</div>${teamLeaves(act, yr)}</div>
         <div id="ahFired" hidden><div class="sub-h">Fired employees</div>${firedList(fired)}</div>
+        <div id="ahEdit" hidden></div>
         <div id="ahIssues">${issuesBlock(adminIssues) || `<div class="list"><p class="empty-note">No attendance issues.</p></div>`}</div>
       </div>
     </div>`;
 
   box.querySelectorAll(".erow, .preq, .uprow, .hx-row").forEach(r => r.onclick = () => openEmp(r.dataset.id));
   /* sidebar: har button ek hissa dikhata hai */
-  const views = { ov: ["ahOverview"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
-  const all6 = ["ahOverview", "ahPending", "ahTeam", "ahLeaves", "ahFired", "ahIssues"];
+  const views = { ov: ["ahOverview"], at: ["ahEdit"], rq: ["ahPending"], lv: ["ahLeaves"], tm: ["ahTeam"], fd: ["ahFired"], is: ["ahIssues"] };
+  const all6 = ["ahOverview", "ahEdit", "ahPending", "ahTeam", "ahLeaves", "ahFired", "ahIssues"];
   const go = k => {
     adminTab = k;
     all6.forEach(id => { const el = $(id); if(el) el.hidden = !views[k].includes(id); });
     if(k === "rq" && !$("ahPending").textContent.trim()) $("ahPending").innerHTML = `<div class="sub-h">Requests waiting for a decision</div><div class="list"><p class="empty-note">No request is waiting. 🎉</p></div>`;
     box.querySelectorAll("#adSide [data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === k));
     box.classList.toggle("hx-home", k === "ov");
+    if(k === "at") edPage($("ahEdit"), all);
     animateNumbers(box);
   };
   /* har tab ka apna #pata: browser / phone ka Back pichle tab par le jata hai */
@@ -844,6 +848,7 @@ function adminHome(){
     $("noMatch").hidden = shown > 0;
   };
   hxWireCharts(box);
+  wireIssues($("ahIssues"));
   animateNumbers(box);
 }
 let adminTab = "ov";
@@ -996,7 +1001,7 @@ function adminViz(act, yr, waiting){
 
     <div class="hx-row2">
       <div class="hx-card">
-        <div class="hx-h"><span class="hx-hi">${HXI.team}</span><b>Team activity</b><button type="button" class="hx-view" data-goto="tm">View all ${HXI.arrow}</button></div>
+        <div class="hx-h"><span class="hx-hi">${HXI.team}</span><b>Team activity</b><button type="button" class="hx-view" data-goto="at">✎ Edit attendance</button><button type="button" class="hx-view" data-goto="tm">View all ${HXI.arrow}</button></div>
         <div class="hx-table">
           <div class="hx-th"><span>Employee</span><span>Leaves left</span><span>Status</span><span>Check in</span><span>Hours</span></div>
           ${rows.map((x, i) => { const t = x.m.todayDay; return `
@@ -1156,6 +1161,7 @@ function pendingBlock(all){
 
 /* ---------- Ek employee: sirf usi ka data ---------- */
 function adminEmployee(id){
+  adminEditId = id;
   const box = $("adminResult");
   const emp = data[id], m = attModel(emp), s = summary(emp), L = loanInfo(emp);
   const today = todayInfo(m);
@@ -1169,6 +1175,7 @@ function adminEmployee(id){
       <div class="dash-head emp-top">
         <div class="avatar lg">${esc(initials(emp.name || id))}</div>
         <div class="grow"><h3>${esc(emp.name || id)}</h3>${emp.status === "Fired" ? `<span class="chip bad"><i></i>Fired${emp.leftOn ? " · " + esc(shortDateOf(emp.leftOn)) : ""} — removed from Slack</span>` : chip(today)}</div>
+        <button type="button" class="mini-btn" id="empEdit">✎ Edit attendance</button>
       </div>
 
       <div class="stats-row four tiles">
@@ -1247,6 +1254,8 @@ function adminEmployee(id){
   $("adNav").querySelectorAll("button").forEach(b => b.addEventListener("click", () => animateNumbers($(panes[b.dataset.i]))));
   $("aOverview").querySelectorAll(".arow.click").forEach(r => r.onclick = () => openDay(parseDate(r.dataset.day)));
   $("backBtn").onclick = $("backBtn2").onclick = backToList;
+  $("empEdit").onclick = () => { edSel.id = id; edSel.day = ymd(pkToday()); location.hash = "at"; };
+  wireIssues(box);
   animateNumbers(box);
 }
 
@@ -1404,6 +1413,7 @@ async function refreshAdmin(){
     const q = $("empSearch") ? $("empSearch").value : "";
     const y = window.scrollY;
     data = d.employees; adminIssues = d.issues;
+    if(edDirty && !adminSess.keepEdit && document.querySelector(".apanel.ed")) return;   // admin abhi edit kar raha hai: naya data rakh lo, screen baad mein
     renderAdmin();
     tabs.forEach(([id, i]) => { if(i && i !== "0" && $(id)) $(id).querySelector(`button[data-i="${i}"]`)?.click(); });
     if(q && $("empSearch")){ $("empSearch").value = q; $("empSearch").dispatchEvent(new Event("input")); }
@@ -1886,8 +1896,10 @@ function mountDaily(m, el){
         </div>
         ${t.r ? breakNamaz(t.brk, t.namaz, 1, true, t.breakGrace, t.final && !(t.required > 0)) : ""}
       </div>
+      ${adminEditId && adminSess && document.querySelector(".card.admin") && t.kind !== "upcoming" ? edButton(ymd(cur)) : ""}
       <div class="sub-h">How this day was calculated</div>
       ${dayCalc(t)}`;
+    wireEdButton(el);
     el.querySelectorAll(".nb").forEach(bt => bt.onclick = () => { cur = addDays(cur, +bt.dataset.d); if(cur > m.today) cur = m.today; render(); animateNumbers(el); });
     $("dPick").onchange = e => { const d = parseDate(e.target.value); if(d){ cur = d > m.today ? m.today : d; render(); animateNumbers(el); } };
   };
@@ -2211,18 +2223,45 @@ function wireLeaves(emp){
 /* Admin: attendance issues (Slack messages jo samajh nahi aaye, check out bhool gaye, etc.) */
 function issuesBlock(issues){
   if(!issues || !issues.length) return "";
+  const admin = !!document.querySelector(".card.admin");
+  const idOf = name => { const n = String(name || "").trim().toLowerCase(); return Object.keys(data || {}).find(k => k.toLowerCase() === n || String(data[k].name || "").trim().toLowerCase() === n) || ""; };
   return `
-    <div class="sub-h">Attendance issues <span class="pill">${issues.length}</span></div>
-    <div class="list issues">${issues.map((x, i) => `
-      <div class="list-item" style="animation-delay:${Math.min(i, 12) * 30}ms">
+    <div class="iss-wrap">
+    <div class="sub-h iss-h">Attendance issues <span class="pill">${issues.length}</span>
+      ${admin ? `<button type="button" class="mini-btn ghost iss-all" title="Mark every open issue as resolved">Ignore all</button>` : ""}</div>
+    <div class="list issues">${issues.map((x, i) => { const id = idOf(x.name); return `
+      <div class="list-item" data-key="${esc(x.key || "")}" style="animation-delay:${Math.min(i, 12) * 30}ms">
         <div class="li-body">
           <div class="li-title">${esc(x.name)} <span class="li-sub">· ${esc(x.date)}</span></div>
           <div class="li-sub">${esc(x.problem)}</div>
           ${x.text ? `<div class="li-sub quote">“${esc(x.text)}”</div>` : ""}
         </div>
-        ${x.link ? `<a class="badge ${x.severity === "ERROR" ? "red" : "neutral"}" href="${esc(x.link)}" target="_blank" rel="noopener">Open</a>` : `<span class="badge ${x.severity === "ERROR" ? "red" : "neutral"}">${esc(x.severity)}</span>`}
-      </div>`).join("")}</div>
-    <p class="att-note">Fix in Google Sheet → "Raw Log" tab (Manual Type / Manual Time), or tick “Resolved” in the "Issues" tab.</p>`;
+        <div class="iss-acts">
+          ${x.link ? `<a class="badge ${x.severity === "ERROR" ? "red" : "neutral"}" href="${esc(x.link)}" target="_blank" rel="noopener">Open</a>` : `<span class="badge ${x.severity === "ERROR" ? "red" : "neutral"}">${esc(x.severity)}</span>`}
+          ${admin && id && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? `<button type="button" class="mini-btn iss-fix" data-id="${esc(id)}" data-day="${esc(x.date)}">✎ Fix</button>` : ""}
+          ${admin && x.key ? `<button type="button" class="mini-btn ghost iss-ign">Ignore</button>` : ""}
+        </div>
+      </div>`; }).join("")}</div>
+    <p class="att-note">${admin ? "✎ Fix opens that day in Edit attendance. Ignore hides the issue (it is marked “Resolved” in the Issues tab — nothing is deleted)." : `Fix in Google Sheet → "Raw Log" tab (Manual Type / Manual Time), or tick “Resolved” in the "Issues" tab.`}</p>
+    </div>`;
+}
+/* Issues: Fix / Ignore / Ignore all */
+function wireIssues(root){
+  if(!root) return;
+  const send = async (body, btn) => {
+    if(btn){ btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`; }
+    const r = await api({ action: "adminIssues", user: adminSess.user, pass: adminSess.pass, ...body }, 60000);
+    if(!r || !r.ok){ if(btn){ btn.disabled = false; btn.textContent = (r && r.error) || "Failed — try again"; } return; }
+    adminIssues = r.issues || [];
+    root.querySelectorAll(".iss-wrap").forEach(w => { const host = w.parentElement; host.innerHTML = issuesBlock(adminIssues) || `<div class="list"><p class="empty-note">No attendance issues. ${r.count ? "✅ " + r.count + " ignored." : ""}</p></div>`; wireIssues(host); });
+    const sb = document.querySelector('#adSide [data-go="is"] .sbn'); if(sb){ if(adminIssues.length) sb.textContent = adminIssues.length; else sb.remove(); }
+  };
+  root.querySelectorAll(".iss-ign").forEach(b => b.onclick = () => send({ keys: [b.closest("[data-key]").dataset.key] }, b));
+  root.querySelectorAll(".iss-fix").forEach(b => b.onclick = () => { edSel.id = b.dataset.id; edSel.day = b.dataset.day; location.hash = "at"; });
+  root.querySelectorAll(".iss-all").forEach(b => b.onclick = () => {
+    if(!b.dataset.armed){ b.dataset.armed = "1"; b.textContent = "Tap again to ignore all"; b.classList.add("armed"); setTimeout(() => { if(b.isConnected && b.dataset.armed){ delete b.dataset.armed; b.textContent = "Ignore all"; b.classList.remove("armed"); } }, 4000); return; }
+    send({ all: true }, b);
+  });
 }
 
 /* =========================================================
@@ -2470,4 +2509,324 @@ async function cancelRequest(emp, key, btn){
   if(!res || !res.ok){ btn.disabled = false; delete btn.dataset.armed; btn.textContent = (res && res.error) || "Could not cancel"; return; }
   apply.ok = "Request cancelled.";
   if(res.employee){ rememberLogin("ot-emp-data", res.employee); if(session) session.sig = sigOf(res.employee); showEmployee(res.employee); }
+}
+
+
+
+
+/* =========================================================
+   ADMIN · EDIT ATTENDANCE
+   Sidebar "Edit attendance": koi bhi employee (Ignore / Fired bhi) + koi bhi din.
+   Entry ka type / time badlo, ignore karo, bhooli hui entry add karo, half day.
+   "Preview" (pehle → baad) phir "Save": server Raw Log mein likhta hai, din unlock kar
+   ke foran dobara ginta hai, "Admin Log" mein record, aur employee ko Slack DM.
+   ========================================================= */
+const ED_TYPES = [["IN", "Check in"], ["OUT_BREAK", "Out · break"], ["OUT_NAMAZ", "Out · namaz"], ["OUT_END", "Out · day end"], ["OUT_HALFDAY", "Out · half day"], ["IGNORE", "Ignore"]];
+const ED_LABEL = Object.fromEntries(ED_TYPES);
+const edTo24 = t => { const m = String(t || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i); if(!m) return ""; let h = +m[1]; if(m[3]){ h %= 12; if(/pm/i.test(m[3])) h += 12; } return String(h).padStart(2, "0") + ":" + m[2]; };
+const edSel = { id: "", day: "" };
+let edDirty = false;                       // editor mein bina save tabdeeli: auto-refresh screen na badle
+const edMin = t => { const v = edTo24(t); if(!v) return 0; const [h, m] = v.split(":").map(Number); return (h < 5 ? h + 24 : h) * 60 + m; };
+
+function edButton(day){
+  return `<div class="ed-open"><button type="button" class="mini-btn" id="edOpen" data-day="${day}">✎ Edit this day</button><span class="muted">Fix a missing or wrong check in / out — the employee gets a Slack DM.</span></div><div id="edBox"></div>`;
+}
+function wireEdButton(el){
+  const b = el.querySelector("#edOpen"); if(!b) return;
+  b.onclick = () => { b.parentElement.hidden = true; edMount(el.querySelector("#edBox"), adminEditId, b.dataset.day); };
+  const k = adminSess && adminSess.keepEdit;                       // save ke baad naya data aaya: wahi din khula rahe
+  if(k && k.where === "day" && k.id === adminEditId && k.day === b.dataset.day){ adminSess.keepEdit = null; b.parentElement.hidden = true; edMount(el.querySelector("#edBox"), adminEditId, b.dataset.day, { done: k.done }); }
+}
+
+/* ---------- Sidebar page ---------- */
+function edPage(box, all){
+  if(!box) return;
+  const today = ymd(pkToday());
+  const grp = (t, list) => list.length ? `<optgroup label="${t}">${list.map(x => `<option value="${esc(x.id)}">${esc(x.emp.name || x.id)}</option>`).join("")}</optgroup>` : "";
+  const team = all.filter(x => !x.fired && !x.emp.ignore), ign = all.filter(x => !x.fired && x.emp.ignore), fired = all.filter(x => x.fired);
+  if(!edSel.id || !all.some(x => x.id === edSel.id)) edSel.id = (team[0] || all[0] || {}).id || "";
+  if(!edSel.day || edSel.day > today) edSel.day = today;
+  box.innerHTML = `
+    <div class="sub-h">Edit attendance</div>
+    <div class="apanel ed-pick">
+      <label><small>Employee</small><select id="edWho">${grp("Team", team)}${grp("Hours only (Ignore)", ign)}${grp("Fired", fired)}</select></label>
+      <label><small>Day</small><span class="ed-dayrow">
+        <button type="button" class="nb" id="edPrevD" aria-label="Previous day">‹</button>
+        <input type="date" id="edDay" max="${today}" value="${edSel.day}">
+        <button type="button" class="nb" id="edNextD" aria-label="Next day">›</button>
+        <button type="button" class="mini-btn ghost" id="edToday">Today</button></span></label>
+    </div>
+    <div id="edPageBox"></div>
+    <div class="sub-h">Several people at once</div>
+    <div class="apanel ed-bulk">
+      <div class="ed-bulk-top">
+        <label><small>Action</small><select id="bkAct">${["late_on", "leave_add", "leave_remove", "late_off", "holiday_add", "holiday_remove"].map(k => `<option value="${k}">${ACT_TXT[k]}</option>`).join("")}</select></label>
+        <label><small>Day</small><input type="date" id="bkDay" value="${today}"></label>
+      </div>
+      <div class="ed-people" id="bkWho">
+        <button type="button" class="mini-btn ghost" id="bkAll">Select all</button>
+        ${team.concat(ign).map(x => `<label class="ppl"><input type="checkbox" value="${esc(x.id)}"><span>${esc(x.emp.name || x.id)}</span></label>`).join("")}
+      </div>
+      <div id="bkForm"></div>
+      <button type="button" class="primary" id="bkGo">Continue</button>
+    </div>
+    <div class="sub-h">Recent changes <span class="muted" id="edLogNote"></span></div>
+    <div id="edLog" class="list"><p class="empty-note"><span class="spinner"></span> Loading…</p></div>`;
+  $("edWho").value = edSel.id;
+  const open = () => {
+    $("edDay").value = edSel.day; $("edWho").value = edSel.id;
+    $("edNextD").disabled = edSel.day >= today;
+    const k = adminSess && adminSess.keepEdit;
+    const done = k && k.where === "page" && k.id === edSel.id && k.day === edSel.day ? k.done : null;
+    if(done) adminSess.keepEdit = null;
+    edMount($("edPageBox"), edSel.id, edSel.day, { embedded: true, done });
+  };
+  const shift = n => { const d = addDays(parseDate(edSel.day), n); const k = ymd(d); if(k > today) return; edSel.day = k; open(); };
+  $("edWho").onchange = e => { edSel.id = e.target.value; open(); };
+  $("edDay").onchange = e => { if(e.target.value && e.target.value <= today){ edSel.day = e.target.value; open(); } };
+  $("edPrevD").onclick = () => shift(-1); $("edNextD").onclick = () => shift(1);
+  $("edToday").onclick = () => { edSel.day = today; open(); };
+  open();
+  edLoadLog();
+  /* kai log ek sath */
+  const bkIds = () => [...box.querySelectorAll("#bkWho input:checked")].map(x => x.value);
+  const bkSync = () => { const hol = /^holiday/.test($("bkAct").value); $("bkWho").classList.toggle("off", hol); };
+  $("bkAct").onchange = () => { bkSync(); $("bkForm").innerHTML = ""; $("bkGo").hidden = false; };
+  $("bkAll").onclick = () => { const cb = [...box.querySelectorAll("#bkWho input")]; const all = cb.every(x => x.checked); cb.forEach(x => x.checked = !all); };
+  $("bkGo").onclick = () => {
+    $("bkGo").hidden = true;
+    actForm($("bkForm"), { act: () => $("bkAct").value, day: () => $("bkDay").value, ids: bkIds,
+      hint: a => /^holiday/.test(a) ? "Everyone is off on this day: required 0, all time worked counts as overtime, no late / check-in messages." : "Only the people ticked above.",
+      onCancel: () => { $("bkGo").hidden = false; },
+      onSaved: r => { if(adminSess){ adminSess.sig = ""; adminSess.keepBulk = (ACT_TXT[r.act] || r.act).replace(/^\S+\s/, "") + " — saved for " + r.ids.join(", ") + " (" + fmtLong(r.day) + ")." + (r.dms && r.dms.length ? " Slack DM sent to " + r.dms.join(", ") + "." : ""); refreshAdmin(); } } });
+  };
+  bkSync();
+  if(adminSess && adminSess.keepBulk){ $("bkForm").innerHTML = `<div class="ok-note">✅ ${esc(adminSess.keepBulk)}</div>`; adminSess.keepBulk = null; }
+}
+async function edLoadLog(){
+  const el = $("edLog"); if(!el) return;
+  const r = await api({ action: "adminLog", user: adminSess.user, pass: adminSess.pass });
+  if(!$("edLog")) return;
+  if(!r || !r.ok){ el.innerHTML = `<p class="empty-note">${esc((r && r.error) || "Could not load the history.")}</p>`; return; }
+  if(!r.items.length){ el.innerHTML = `<p class="empty-note">No changes yet. Every edit made here is listed with the reason.</p>`; return; }
+  el.innerHTML = r.items.slice(0, 25).map((x, i) => `
+    <div class="list-item ed-logrow" role="button" tabindex="0" data-id="${esc(x.id)}" data-day="${esc(x.day)}" style="animation-delay:${Math.min(i, 12) * 25}ms;cursor:pointer">
+      ${calBadge(x.day, false)}
+      <div class="li-body">
+        <div class="li-title">${esc(x.id)} · ${esc(fmtLong(x.day))}</div>
+        <div class="li-sub">${esc(x.changes).replace(/\n/g, "<br>")}</div>
+        <div class="li-sub"><b>${esc(x.before)}</b> → <b>${esc(x.after)}</b>${x.reason ? ` · “${esc(x.reason)}”` : ""}</div>
+      </div>
+      <span class="badge neutral">${esc(String(x.when).replace(/^\d{4}-/, ""))}</span>
+    </div>`).join("");
+  el.querySelectorAll(".ed-logrow").forEach(row => row.onclick = () => { edSel.id = row.dataset.id; edSel.day = row.dataset.day; if($("edWho")){ $("edDay").value = edSel.day; $("edWho").value = edSel.id; $("edWho").onchange({ target: { value: edSel.id } }); window.scrollTo({ top: 0, behavior: "smooth" }); } });
+}
+
+/* ---------- Ek din ka editor ---------- */
+async function edMount(box, id, day, opt){
+  opt = opt || {};
+  const st = { rows: [], adds: [], reason: "", preview: null, busy: false, msg: "", done: opt.done || null, info: null, tok: Math.random() };
+  box.dataset.tok = st.tok;
+  box.innerHTML = `<div class="apanel ed"><p class="muted"><span class="spinner"></span> Loading ${esc(id)} · ${esc(fmtLong(day))}…</p></div>`;
+  const res = await api({ action: "adminDay", user: adminSess.user, pass: adminSess.pass, id, day });
+  if(box.dataset.tok !== String(st.tok)) return;                    // beech mein koi aur din chuna gaya
+  if(!res || !res.ok){ box.innerHTML = `<div class="apanel ed"><div class="notice"><span class="dot"></span>${esc((res && res.error) || "Could not load the day.")}</div></div>`; return; }
+  const load = r => { st.info = r; st.rows = r.rows.map(x => ({ ...x, nType: x.type, nTime: edTo24(x.time), reset: false })); };
+  load(res);
+  const ops = () => {
+    const o = [];
+    st.rows.forEach(r => {
+      if(r.reset){ o.push({ op: "clear", ts: r.ts }); return; }
+      const typeCh = r.nType !== r.type, timeCh = r.nTime && r.nTime !== edTo24(r.time);
+      if(typeCh && r.nType === "IGNORE"){ o.push({ op: "ignore", ts: r.ts }); return; }
+      if(typeCh || timeCh) o.push({ op: "set", ts: r.ts, type: typeCh ? r.nType : undefined, time: timeCh ? r.nTime : undefined });
+    });
+    st.adds.forEach(a => { if(a.time) o.push({ op: "add", type: a.type, time: a.time }); });
+    return o;
+  };
+  const sumTxt = x => !x ? "No record" : `${esc(x.status)} · worked ${fmtMin(x.work)}${x.final ? (x.ot ? ` · <b class="pos">+${fmtMin(x.ot)}</b>` : x.short ? ` · <b class="neg">short ${fmtMin(x.short)}</b>` : "") : ""}${x.halfDay ? ` · half day relief ${fmtMin(x.relief)}` : ""}`;
+  const activeRows = () => st.rows.filter(r => !r.reset && r.nType !== "IGNORE" && !r.sys);
+  const lastOut = () => {                                           // sab se aakhri check out (purani ya nayi entry)
+    const outs = activeRows().filter(r => /^OUT_(END|HALFDAY)$/.test(r.nType)).map(r => ({ r, t: r.nTime, time: r.time, set: v => { r.nType = v; r.reset = false; } }))
+      .concat(st.adds.filter(a => /^OUT_(END|HALFDAY)$/.test(a.type) && a.time).map(a => ({ r: a, t: a.time, time: a.time, set: v => { a.type = v; } })));
+    return outs.sort((x, y) => edMin(x.t) - edMin(y.t)).pop();
+  };
+  const render = () => {
+    const now = st.info.now;
+    const head = `<div class="ed-h"><div><b>${esc(id)} · ${esc(fmtLong(day))}</b><small>${sumTxt(now)}${st.info.locked ? " · 🔒 locked (unlocks itself when you save)" : ""}</small></div>${opt.embedded ? "" : `<button type="button" class="mini-btn ghost" id="edX">Close</button>`}</div>`;
+    if(st.info.final){
+      box.innerHTML = `<div class="apanel ed">${head}<div class="warn-note">This month is already <b>closed (Final)</b>, so its days can't be changed any more. Use an overtime adjustment instead.</div></div>`;
+      const x = box.querySelector("#edX"); if(x) x.onclick = () => edClose(box);
+      return;
+    }
+    const n = ops().length, lo = lastOut();
+    edDirty = !!(n || st.busy || st.reason.trim());
+    box.innerHTML = `
+      <div class="apanel ed">
+        ${head}
+        ${st.done ? `<div class="ok-note">✅ Saved. ${esc(st.done)}</div>` : ""}
+        <div class="ed-quick">
+          <button type="button" class="chipbtn" data-q="in">+ Check in</button>
+          <button type="button" class="chipbtn" data-q="brk">+ Break out</button>
+          <button type="button" class="chipbtn" data-q="out">+ Check out</button>
+          <button type="button" class="chipbtn" data-q="half" ${lo ? "" : "disabled"} title="${lo ? "Make the last check out a half day" : "Needs a check out first"}">½ Half day</button>
+        </div>
+        ${edFlagsHtml(st.info)}
+        <div id="edActBox"></div>
+        <div class="ed-list">
+          ${st.rows.length ? st.rows.map((r, i) => `
+            <div class="ed-row${r.sys ? " sys" : ""}${r.reset ? " reset" : ""}${r.nType === "IGNORE" ? " ign" : ""}${r.nType !== r.type || (r.nTime && r.nTime !== edTo24(r.time)) ? " chg" : ""}" data-i="${i}">
+              <div class="ed-msg"><b>${esc(r.time)}</b><span>${esc(r.text || "(no text)")}</span>
+                <small>${r.manual ? "Added by HR" : "Slack"}${r.manType ? ` · manual: ${esc(ED_LABEL[r.manType] || r.manType)}${r.manTime ? " " + esc(r.manTime) : ""}` : ""}${r.sys ? " · " + esc(r.note) : ""}</small></div>
+              <select class="ed-type" aria-label="Type">${ED_TYPES.map(([k, l]) => `<option value="${k}" ${r.nType === k ? "selected" : ""}>${l}</option>`).join("")}${ED_LABEL[r.nType] ? "" : `<option value="${esc(r.nType)}" selected>${esc(r.nType)}</option>`}</select>
+              <input class="ed-time" type="time" value="${esc(r.nTime)}" aria-label="Time" ${r.nType === "IGNORE" ? "disabled" : ""}>
+              ${r.manType && !r.manual ? `<button type="button" class="mini-btn ghost ed-reset" title="Remove the manual change and use the Slack message again">${r.reset ? "Undo" : "Use Slack"}</button>` : `<span></span>`}
+            </div>`).join("") : `<p class="empty-note">No entries on this day yet — add them with the buttons above.</p>`}
+          ${st.adds.map((a, j) => `
+            <div class="ed-row add" data-j="${j}">
+              <div class="ed-msg"><b>New</b><span>Entry added by HR</span></div>
+              <select class="ed-atype">${ED_TYPES.filter(([k]) => k !== "IGNORE").map(([k, l]) => `<option value="${k}" ${a.type === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+              <input class="ed-atime" type="time" value="${esc(a.time)}">
+              <button type="button" class="mini-btn ghost ed-adel" aria-label="Remove">✕</button>
+            </div>`).join("")}
+        </div>
+        <p class="pnote">Times before 5:00 AM count as the night of this day. Nothing is deleted — a wrong entry is marked "Ignore".</p>
+        <label class="ap-label" for="edReason">Reason <span class="neg">*</span></label>
+        <textarea id="edReason" rows="2" maxlength="300" placeholder="e.g. Forgot to check out — confirmed with the employee">${esc(st.reason)}</textarea>
+        ${st.preview ? `
+          <div class="ed-prev">
+            <div class="sub-h">What will change</div>
+            <ul class="ed-lines">${st.preview.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+            <div class="bal">
+              <div><span>Now</span><b>${sumTxt(st.preview.before)}</b></div>
+              <div class="hl"><span>After saving</span><b>${sumTxt(st.preview.after)}</b></div>
+            </div>
+            ${st.preview.issues && st.preview.issues.length ? `<div class="warn-note">⚠️ ${st.preview.issues.map(esc).join("<br>")}</div>` : ""}
+          </div>` : ""}
+        ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
+        <div class="ed-acts">
+          <button type="button" class="mini-btn" id="edPrev" ${n && !st.busy ? "" : "disabled"}>${st.busy === "preview" ? `<span class="spinner"></span>Checking…` : `Preview${n ? " (" + n + ")" : ""}`}</button>
+          <button type="button" class="primary" id="edSave" ${st.preview && n && st.reason.trim().length >= 3 && !st.busy ? "" : "disabled"}>${st.busy === "save" ? `<span class="spinner"></span>Saving & recalculating…` : "Save & notify employee"}</button>
+        </div>
+        ${st.busy === "save" ? `<p class="pnote">This takes about half a minute — the whole sheet is recalculated.</p>` : !st.preview && n ? `<p class="pnote">Press Preview to see the new numbers before saving.</p>` : ""}
+      </div>`;
+    const changed = () => { st.preview = null; st.msg = ""; st.done = null; render(); };
+    const x = box.querySelector("#edX"); if(x) x.onclick = () => edClose(box);
+    box.querySelectorAll(".ed-flag[data-act]").forEach(b => b.onclick = () => actForm(box.querySelector("#edActBox"), {
+      act: () => b.dataset.act, day: () => day, ids: () => [id],
+      hint: a => a === "late_on" ? "On this day the start time is 12:00, and every minute late (up to 1 hour) is counted as work. It does not use the 3 late reliefs of the month." : a === "leave_add" ? "1 paid leave is taken from this year's balance. The employee gets a Slack DM." : "",
+      onSaved: r => { if(adminSess){ adminSess.sig = ""; adminSess.keepEdit = { where: opt.embedded ? "page" : "day", id, day, done: (ACT_TXT[r.act] || r.act).replace(/^\S+\s/, "") + " — saved." + (r.dms && r.dms.length ? " Slack DM sent." : "") }; refreshAdmin(); } } }));
+    box.querySelectorAll(".ed-row[data-i]").forEach(row => {
+      const r = st.rows[+row.dataset.i];
+      row.querySelector(".ed-type").onchange = e => { r.nType = e.target.value; r.reset = false; changed(); };
+      row.querySelector(".ed-time").onchange = e => { r.nTime = e.target.value; r.reset = false; changed(); };
+      const rb = row.querySelector(".ed-reset"); if(rb) rb.onclick = () => { r.reset = !r.reset; r.nType = r.type; r.nTime = edTo24(r.time); changed(); };
+    });
+    box.querySelectorAll(".ed-row[data-j]").forEach(row => {
+      const a = st.adds[+row.dataset.j];
+      row.querySelector(".ed-atype").onchange = e => { a.type = e.target.value; changed(); };
+      row.querySelector(".ed-atime").onchange = e => { a.time = e.target.value; changed(); };
+      row.querySelector(".ed-adel").onclick = () => { st.adds.splice(+row.dataset.j, 1); changed(); };
+    });
+    box.querySelectorAll(".ed-quick [data-q]").forEach(b => b.onclick = () => {
+      const q = b.dataset.q;
+      if(q === "half"){ const o = lastOut(); if(o) o.set("OUT_HALFDAY"); else return; }
+      else st.adds.push({ type: q === "in" ? "IN" : q === "brk" ? "OUT_BREAK" : "OUT_END", time: "" });
+      changed();
+      if(q !== "half"){ const inp = box.querySelector(`.ed-row[data-j="${st.adds.length - 1}"] .ed-atime`); if(inp){ inp.focus(); try{ inp.showPicker && inp.showPicker(); }catch(e){} } }
+    });
+    const ta = box.querySelector("#edReason");
+    ta.oninput = () => { st.reason = ta.value; const s = box.querySelector("#edSave"); if(s) s.disabled = !(st.preview && ops().length && st.reason.trim().length >= 3 && !st.busy); };
+    box.querySelector("#edPrev").onclick = async () => {
+      st.busy = "preview"; st.msg = ""; render();
+      const r = await api({ action: "adminEdit", preview: true, user: adminSess.user, pass: adminSess.pass, id, day, ops: ops(), reason: st.reason }, 60000);
+      st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check. Try again."; st.preview = null; }
+      else st.preview = r;
+      render();
+    };
+    box.querySelector("#edSave").onclick = async () => {
+      st.busy = "save"; st.msg = ""; render();
+      const r = await api({ action: "adminEdit", user: adminSess.user, pass: adminSess.pass, id, day, ops: ops(), reason: st.reason.trim() }, 150000);
+      st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Open the day again to check whether it was saved."; render(); return; }
+      const s = r.saved || r.after;
+      st.done = `${s ? "Now: " + s.status + ", worked " + fmtMin(s.work) + (s.final ? (s.ot ? ", +" + fmtMin(s.ot) : s.short ? ", short " + fmtMin(s.short) : "") : "") + ". " : ""}${r.dm ? id + " got a Slack DM." : "No DM was sent (no Slack ID)."}`;
+      const again = await api({ action: "adminDay", user: adminSess.user, pass: adminSess.pass, id, day });
+      if(again && again.ok) load(again);
+      st.adds = []; st.reason = ""; st.preview = null;
+      render();
+      if(opt.embedded) edLoadLog();
+      if(adminSess){ adminSess.sig = ""; adminSess.keepEdit = { where: opt.embedded ? "page" : "day", id, day, done: st.done }; refreshAdmin(); }
+    };
+  };
+  render();
+}
+function edClose(box){
+  edDirty = false;
+  const wrap = box.previousElementSibling;
+  box.innerHTML = "";
+  if(wrap) wrap.hidden = false;
+}
+
+/* ---------- Din ke options (exam relief / leave) + kai log ek sath ---------- */
+const ACT_TXT = { late_on: "🎓 Exam / approved late — relief up to 1h", late_off: "Remove exam / approved late", leave_add: "🌴 Add leave", leave_remove: "Remove leave", holiday_add: "🎉 Holiday for everyone", holiday_remove: "Remove holiday" };
+const actSum = (p, act) => {
+  if(!p) return "";
+  if(/^leave/.test(act)) return `Leaves left <b>${p.leftBefore ?? "—"}</b> → <b>${p.leftSaved ?? p.leftAfter ?? "—"}</b>`;
+  const f = x => !x ? "No record" : `${esc(x.status)}${x.final ? (x.ot ? ` · <b class="pos">+${fmtMin(x.ot)}</b>` : x.short ? ` · <b class="neg">short ${fmtMin(x.short)}</b>` : " · complete") : ""}${x.lateRelief ? ` · late relief ${fmtMin(x.lateRelief)}` : ""}`;
+  return `${f(p.before)} → ${f(p.saved || p.after)}`;
+};
+/* ek chhota form: reason + Preview + Save, kisi bhi day-act ke liye */
+function actForm(box, cfg){
+  const st = { reason: "", preview: null, busy: false, msg: "", done: null };
+  const body = () => ({ action: "adminDayAct", user: adminSess.user, pass: adminSess.pass, act: cfg.act(), day: cfg.day(), ids: cfg.ids(), reason: st.reason.trim() });
+  const render = () => {
+    const a = cfg.act();
+    box.innerHTML = `
+      <div class="act-form">
+        <b>${esc(ACT_TXT[a] || a)}</b>${cfg.hint ? `<p class="pnote">${cfg.hint(a)}</p>` : ""}
+        <textarea rows="2" maxlength="300" class="act-reason" placeholder="Reason (required) — e.g. University exam">${esc(st.reason)}</textarea>
+        ${st.preview ? `<div class="bal act-prev">
+          ${st.preview.ids.map(id => `<div><span>${esc(id)}</span><b>${actSum(st.preview.people[id], a) || "✓"}</b></div>`).join("")}
+          ${Object.keys(st.preview.skipped || {}).map(id => `<div class="muted"><span>${esc(id)}</span><b>skipped — ${esc(st.preview.skipped[id])}</b></div>`).join("")}
+          ${st.preview.note ? `<div><span>${esc(st.preview.note)}</span><b></b></div>` : ""}</div>` : ""}
+        ${st.done ? `<div class="ok-note">✅ ${esc(st.done)}</div>` : ""}
+        ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
+        <div class="ed-acts">
+          <button type="button" class="mini-btn ghost act-x">Cancel</button>
+          <button type="button" class="mini-btn act-p" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
+          <button type="button" class="primary act-s" ${st.preview && st.reason.trim().length >= 3 && !st.busy ? "" : "disabled"}>${st.busy === "s" ? `<span class="spinner"></span>Saving & recalculating…` : "Save"}</button>
+        </div>
+      </div>`;
+    const ta = box.querySelector(".act-reason");
+    ta.oninput = () => { st.reason = ta.value; box.querySelector(".act-s").disabled = !(st.preview && st.reason.trim().length >= 3 && !st.busy); };
+    box.querySelector(".act-x").onclick = () => { box.innerHTML = ""; edDirty = false; if(cfg.onCancel) cfg.onCancel(); };
+    box.querySelector(".act-p").onclick = async () => {
+      if(!cfg.ids().length && !/^holiday/.test(cfg.act())){ st.msg = "Choose at least one employee."; render(); return; }
+      st.busy = "p"; st.msg = ""; render();
+      const r = await api({ ...body(), preview: true }, 60000); st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check."; st.preview = null; } else st.preview = r;
+      render();
+    };
+    box.querySelector(".act-s").onclick = async () => {
+      st.busy = "s"; st.msg = ""; render();
+      const r = await api(body(), 150000); st.busy = false;
+      if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — open the day again to check."; render(); return; }
+      st.preview = r; st.done = `Saved for ${r.ids.join(", ")}.${r.dms && r.dms.length ? " Slack DM sent to " + r.dms.join(", ") + "." : ""}`;
+      render(); edDirty = false;
+      if(cfg.onSaved) cfg.onSaved(r);
+    };
+    edDirty = true;
+  };
+  render();
+}
+
+function edFlagsHtml(info){
+  const f = info.flags || {};
+  return `<div class="ed-flags">
+    ${f.holiday ? `<span class="tag">🎉 Holiday: ${esc(f.holiday)}</span>` : ""}
+    <button type="button" class="ed-flag${f.late ? " on" : ""}" data-act="${f.late ? "late_off" : "late_on"}">🎓 Exam / approved late${f.late ? " · ON" : ""}</button>
+    <button type="button" class="ed-flag${f.leave ? " on" : ""}" data-act="${f.leave ? "leave_remove" : "leave_add"}">🌴 Leave${f.leave ? " · ON" : ""}</button>
+  </div>`;
 }
