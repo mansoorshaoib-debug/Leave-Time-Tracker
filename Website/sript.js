@@ -388,10 +388,10 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
       const fresh = { employees: res.employees || {}, issues: res.issues || [] };
+      startAdminRefresh(a.user, a.pass, fresh);
       if(!cached || JSON.stringify(fresh) !== JSON.stringify(cached)){
         saveView(); rememberLogin("ot-admin-data", fresh); show(fresh);
       }
-      startAdminRefresh(a.user, a.pass, fresh);
     });
   }
 });
@@ -473,8 +473,8 @@ function checkAdmin(){
     const d = { employees: res.employees || {}, issues: res.issues || [] };
     rememberLogin("ot-admin-data", d);
     data = d.employees; adminIssues = d.issues;
+    startAdminRefresh(user, pass, d);                 // pehle session, phir screen (Duty timing / Edit page isi se data mangte hain)
     showAdminData();
-    startAdminRefresh(user, pass, d);
   });
 }
 
@@ -2855,6 +2855,7 @@ const dShort = d => { const p = parseDate(d); return p ? p.toLocaleDateString("e
 
 async function dutyPage(box){
   if(!box) return;
+  if(!adminSess){ setTimeout(() => { if($("ahDuty") === box) dutyPage(box); }, 300); return; }   // login abhi poora nahi hua
   const tok = ++dutyState.tok;
   const draw = () => { if(tok === dutyState.tok && $("ahDuty") === box) dutyDraw(box); };
   if(dutyState.list) draw();
