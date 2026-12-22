@@ -1643,3 +1643,52 @@ button.primary{background:linear-gradient(135deg,#6b5cff,#3f6dff); box-shadow:0 
 .dt-office .dt-row{border-color:rgba(79,227,176,.35); background:linear-gradient(120deg, rgba(79,227,176,.08), rgba(107,123,255,.06));}
 .dt-oav{display:grid; place-items:center; background:linear-gradient(135deg,#2bd4a4,#4f7bff) !important;} .dt-oav svg{width:22px; height:22px; color:#fff;}
 .dt-office + .sub-h{margin-top:22px;}
+
+/* ---------- Time picker (ghari) ---------- */
+input.tp-hidden{position:absolute !important; opacity:0 !important; pointer-events:none !important; width:1px !important; height:1px !important; padding:0 !important; border:0 !important;}
+.tp-btn{display:flex; align-items:center; gap:9px; width:100%; min-width:0; box-sizing:border-box; padding:10px 12px; border-radius:12px; border:1px solid var(--glass-edge-dim);
+  background:rgba(255,255,255,.06); color:var(--text); font:600 14px var(--font); cursor:pointer; text-align:left; transition:border-color .15s, background .15s, transform .15s;}
+.tp-btn svg{width:18px; height:18px; flex:none; color:#8fa2ff;}
+.tp-btn em{font-style:normal; font-weight:500; color:var(--text-3);}
+.tp-btn:hover{border-color:rgba(107,123,255,.6); background:rgba(107,123,255,.1);} .tp-btn:active{transform:scale(.98);}
+.tp-btn:disabled{opacity:.4; cursor:not-allowed;}
+.tp-layer{position:fixed; inset:0; z-index:9999;}
+.tp-back{position:absolute; inset:0; background:rgba(3,6,20,.35); opacity:0; transition:opacity .18s;}
+.tp-pop{position:absolute; width:300px; box-sizing:border-box; padding:16px; border-radius:22px; color:var(--text, #eef1ff); font-family:var(--font, system-ui);
+  background:linear-gradient(160deg, rgba(26,32,72,.98), rgba(12,16,40,.98)); border:1px solid rgba(143,162,255,.28);
+  box-shadow:0 24px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.03) inset; opacity:0; transform:translateY(-6px) scale(.97); transition:opacity .18s, transform .18s;}
+.tp-layer.in .tp-back{opacity:1;} .tp-layer.in .tp-pop{opacity:1; transform:none;}
+.tp-layer.sheet .tp-pop{left:0; right:0; bottom:0; width:auto; border-radius:24px 24px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom)); transform:translateY(30px);}
+.tp-layer.sheet.in .tp-pop{transform:none;} .tp-layer.sheet .tp-dial{max-width:260px;}
+.tp-head{display:flex; align-items:center; justify-content:center; gap:4px;}
+.tp-head > b{font-size:34px; font-weight:600; color:rgba(238,241,255,.5); margin:0 -1px;}
+.tp-seg{min-width:64px; padding:4px 6px; border:none; border-radius:14px; background:rgba(255,255,255,.06); color:rgba(238,241,255,.75);
+  font:600 38px/1.15 var(--font, system-ui); font-variant-numeric:tabular-nums; cursor:pointer; transition:background .15s, color .15s;}
+.tp-seg.on{background:linear-gradient(135deg, rgba(79,227,176,.25), rgba(123,107,255,.35)); color:#fff;}
+.tp-step{display:flex; flex-direction:column; gap:3px; margin-left:4px;}
+.tp-step button{width:26px; height:22px; border:none; border-radius:7px; background:rgba(255,255,255,.07); color:#c9d3ff; font-size:10px; cursor:pointer;}
+.tp-step button:hover{background:rgba(123,107,255,.35);}
+.tp-ampm{display:flex; flex-direction:column; gap:4px; margin-left:8px;}
+.tp-ampm button{padding:5px 9px; border-radius:9px; border:1px solid rgba(143,162,255,.3); background:transparent; color:rgba(238,241,255,.6); font:700 12px var(--font, system-ui); cursor:pointer;}
+.tp-ampm button.on{background:#7b6bff; border-color:#7b6bff; color:#fff;}
+.tp-dial{margin:14px auto 4px; max-width:240px; touch-action:none; user-select:none; -webkit-user-select:none;}
+.tp-dial svg{display:block; width:100%; height:auto; cursor:pointer;}
+.tp-face{fill:rgba(255,255,255,.05); stroke:rgba(143,162,255,.18);}
+.tp-ticks circle{fill:rgba(238,241,255,.25);}
+.tp-hand{stroke:url(#tpg); stroke-width:3; stroke-linecap:round; transition:all .12s;}
+.tp-pin{fill:#7b6bff;}
+.tp-knob{fill:url(#tpg); opacity:.95; transition:cx .12s, cy .12s;} .tp-knob.dot{r:7;}
+.tp-nums text{fill:rgba(238,241,255,.82); font:600 15px var(--font, system-ui); text-anchor:middle; pointer-events:none;}
+.tp-nums text.on{fill:#fff; font-weight:800;}
+.tp-tip{margin:2px 0 10px; text-align:center; font-size:12px; color:rgba(238,241,255,.55);}
+.tp-quick{display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin-bottom:12px;}
+.tp-quick button{padding:6px 10px; border-radius:99px; border:1px solid rgba(107,123,255,.4); background:rgba(107,123,255,.12); color:#c9d3ff; font:600 12px var(--font, system-ui); cursor:pointer;}
+.tp-quick button:hover{background:rgba(107,123,255,.3);}
+.tp-foot{display:flex; align-items:center; gap:8px;}
+.tp-foot .tp-ok{flex:1;}
+.tp-clear{display:block; width:100%; margin:0 0 10px; padding:8px 10px; border:1px dashed rgba(79,227,176,.4); border-radius:12px; background:rgba(79,227,176,.06); color:#9ff0d2; font:600 12.5px var(--font, system-ui); cursor:pointer;}
+.tp-clear:hover{background:rgba(79,227,176,.14);}
+.tp-cancel, .tp-ok{white-space:nowrap;}
+.tp-cancel{padding:9px 12px; border:none; border-radius:12px; background:rgba(255,255,255,.07); color:rgba(238,241,255,.8); font:600 13px var(--font, system-ui); cursor:pointer;}
+.tp-ok{padding:9px 14px; border:none; border-radius:12px; background:linear-gradient(135deg,#4f7bff,#7b6bff); color:#fff; font:700 13px var(--font, system-ui); cursor:pointer; box-shadow:0 6px 18px rgba(107,123,255,.4);}
+.ed-row .tp-btn{padding:8px 10px;}
