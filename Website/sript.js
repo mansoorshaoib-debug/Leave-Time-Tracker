@@ -2710,9 +2710,9 @@ async function edMount(box, id, day, opt){
         ${st.msg ? `<div class="notice"><span class="dot"></span>${esc(st.msg)}</div>` : ""}
         <div class="ed-acts">
           <button type="button" class="mini-btn" id="edPrev" ${n && !st.busy ? "" : "disabled"}>${st.busy === "preview" ? `<span class="spinner"></span>Checking…` : `Preview${n ? " (" + n + ")" : ""}`}</button>
-          <button type="button" class="primary" id="edSave" ${st.preview && n && st.reason.trim().length >= 3 && !st.busy ? "" : "disabled"}>${st.busy === "save" ? `<span class="spinner"></span>Saving & recalculating…` : "Save & notify employee"}</button>
+          <button type="button" class="primary" id="edSave" ${st.busy ? "disabled" : ""}>${st.busy === "save" ? `<span class="spinner"></span>Saving & recalculating…` : "Save & notify employee"}</button>
         </div>
-        ${st.busy === "save" ? `<p class="pnote">This takes about half a minute — the whole sheet is recalculated.</p>` : !st.preview && n ? `<p class="pnote">Press Preview to see the new numbers before saving.</p>` : ""}
+        ${st.busy === "save" ? `<p class="pnote">This takes about half a minute — the whole sheet is recalculated.</p>` : n ? `<p class="pnote ed-hint">${!st.preview ? "Save first shows you the new numbers." : st.reason.trim().length < 3 ? "Write the reason above to save." : "Ready — press Save."}</p>` : ""}
       </div>`;
     const changed = () => { st.preview = null; st.msg = ""; st.done = null; render(); };
     const x = box.querySelector("#edX"); if(x) x.onclick = () => edClose(box);
@@ -2737,19 +2737,24 @@ async function edMount(box, id, day, opt){
       if(q === "half"){ const o = lastOut(); if(o) o.set("OUT_HALFDAY"); else return; }
       else st.adds.push({ type: q === "in" ? "IN" : q === "brk" ? "OUT_BREAK" : "OUT_END", time: "" });
       changed();
-      if(q !== "half"){ const inp = box.querySelector(`.ed-row[data-j="${st.adds.length - 1}"] .ed-atime`); if(inp){ inp.focus(); try{ inp.showPicker && inp.showPicker(); }catch(e){} } }
+      if(q !== "half"){ const inp = box.querySelector(`.ed-row[data-j="${st.adds.length - 1}"] .ed-atime`); if(inp) setTimeout(() => tpOpen(inp), 30); }
     });
     const ta = box.querySelector("#edReason");
-    ta.oninput = () => { st.reason = ta.value; const s = box.querySelector("#edSave"); if(s) s.disabled = !(st.preview && ops().length && st.reason.trim().length >= 3 && !st.busy); };
-    box.querySelector("#edPrev").onclick = async () => {
+    ta.oninput = () => { st.reason = ta.value; edDirty = true; const h = box.querySelector(".ed-hint"); if(h && st.preview) h.textContent = st.reason.trim().length < 3 ? "Write the reason above to save." : "Ready — press Save."; };
+    const preview = async () => {
       st.busy = "preview"; st.msg = ""; render();
       const r = await api({ action: "adminEdit", preview: true, user: adminSess.user, pass: adminSess.pass, id, day, ops: ops(), reason: st.reason }, 60000);
       st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check. Try again."; st.preview = null; }
       else st.preview = r;
       render();
+      return !!(r && r.ok);
     };
+    box.querySelector("#edPrev").onclick = preview;
     box.querySelector("#edSave").onclick = async () => {
+      if(!ops().length){ st.msg = "Nothing is changed yet — add or change an entry first."; render(); return; }
+      if(st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words), then press Save."; render(); box.querySelector("#edReason").focus(); return; }
+      if(!st.preview){ if(await preview()){ const h = box.querySelector(".ed-hint"); if(h) h.textContent = "👆 Check the new numbers above, then press Save again."; } return; }
       st.busy = "save"; st.msg = ""; render();
       const r = await api({ action: "adminEdit", user: adminSess.user, pass: adminSess.pass, id, day, ops: ops(), reason: st.reason.trim() }, 150000);
       st.busy = false;
@@ -2800,20 +2805,24 @@ function actForm(box, cfg){
         <div class="ed-acts">
           <button type="button" class="mini-btn ghost act-x">Cancel</button>
           <button type="button" class="mini-btn act-p" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
-          <button type="button" class="primary act-s" ${st.preview && st.reason.trim().length >= 3 && !st.busy ? "" : "disabled"}>${st.busy === "s" ? `<span class="spinner"></span>Saving & recalculating…` : "Save"}</button>
+          <button type="button" class="primary act-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving & recalculating…` : "Save"}</button>
         </div>
       </div>`;
     const ta = box.querySelector(".act-reason");
-    ta.oninput = () => { st.reason = ta.value; box.querySelector(".act-s").disabled = !(st.preview && st.reason.trim().length >= 3 && !st.busy); };
+    ta.oninput = () => { st.reason = ta.value; };
     box.querySelector(".act-x").onclick = () => { box.innerHTML = ""; edDirty = false; if(cfg.onCancel) cfg.onCancel(); };
-    box.querySelector(".act-p").onclick = async () => {
-      if(!cfg.ids().length && !/^holiday/.test(cfg.act())){ st.msg = "Choose at least one employee."; render(); return; }
+    const preview = async () => {
+      if(!cfg.ids().length && !/^holiday/.test(cfg.act())){ st.msg = "Choose at least one employee."; render(); return false; }
       st.busy = "p"; st.msg = ""; render();
       const r = await api({ ...body(), preview: true }, 60000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check."; st.preview = null; } else st.preview = r;
       render();
+      return !!(r && r.ok);
     };
+    box.querySelector(".act-p").onclick = preview;
     box.querySelector(".act-s").onclick = async () => {
+      if(st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words), then press Save."; render(); box.querySelector(".act-reason").focus(); return; }
+      if(!st.preview){ if(await preview()) { st.msg = "👆 Check the result above, then press Save again."; render(); } return; }
       st.busy = "s"; st.msg = ""; render();
       const r = await api(body(), 150000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — open the day again to check."; render(); return; }
@@ -2911,8 +2920,8 @@ function dutyForm(fb, box){
         ${isSet ? `
         <div class="dt-fields">
           <label><small>Starts from</small><input type="date" class="dt-from" value="${esc(st.from)}"></label>
-          <label><small>Mon – Thu start</small><input type="time" class="dt-wk" value="${esc(st.wk)}"><i>${st.wk ? "late after " + t12(tPlus(st.wk, g)) : "empty = " + dWord + " (" + t12(dflt.wk) + ")"}</i></label>
-          <label><small>Fri &amp; Sat start</small><input type="time" class="dt-fs" value="${esc(st.fs)}"><i>${st.fs ? "late after " + t12(tPlus(st.fs, g)) : "empty = " + dWord + " (" + t12(dflt.fs) + ")"}</i></label>
+          <label><small>Mon – Thu start</small><input type="time" class="dt-wk" data-empty="${esc(dWord)} ${t12(dflt.wk)}" data-def="${dflt.wk}" data-quick="1" value="${esc(st.wk)}"><i>${st.wk ? "late after " + t12(tPlus(st.wk, g)) : "empty = " + dWord + " (" + t12(dflt.wk) + ")"}</i></label>
+          <label><small>Fri &amp; Sat start</small><input type="time" class="dt-fs" data-empty="${esc(dWord)} ${t12(dflt.fs)}" data-def="${dflt.fs}" data-quick="1" value="${esc(st.fs)}"><i>${st.fs ? "late after " + t12(tPlus(st.fs, g)) : "empty = " + dWord + " (" + t12(dflt.fs) + ")"}</i></label>
         </div>
         <div class="dt-quick"><button type="button" class="chipbtn dt-def">${office ? `Back to standard (${t12(L.std.wk)} / ${t12(L.std.fs)})` : "Follow the office timing"}</button>${st.from < L.today ? `<span class="warn-inline">⚠️ Past date — those days will be recalculated.</span>` : st.from === L.today ? `<span class="warn-inline">Today is recalculated with the new timing.</span>` : ""}</div>` : ""}
         <textarea rows="2" maxlength="300" class="dt-reason" placeholder="Reason (required) — e.g. University classes in the morning">${esc(st.reason)}</textarea>
@@ -2927,9 +2936,9 @@ function dutyForm(fb, box){
         <div class="ed-acts">
           <button type="button" class="mini-btn ghost dt-x">Close</button>
           <button type="button" class="mini-btn dt-p" ${st.busy ? "disabled" : ""}>${st.busy === "p" ? `<span class="spinner"></span>Checking…` : "Preview"}</button>
-          <button type="button" class="primary dt-s" ${P && st.reason.trim().length >= 3 && !st.busy ? "" : "disabled"}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : "Save & notify " + esc(office ? "team" : o.id)}</button>
+          <button type="button" class="primary dt-s" ${st.busy ? "disabled" : ""}>${st.busy === "s" ? `<span class="spinner"></span>Saving…` : "Save & notify " + esc(office ? "team" : o.id)}</button>
         </div>
-        ${st.busy === "s" && P && P.changedCount ? `<p class="pnote">Recalculating ${P.changedCount} day(s) — about half a minute.</p>` : !P ? `<p class="pnote">Press Preview to see exactly what changes before saving.</p>` : ""}
+        ${st.busy === "s" && P && P.changedCount ? `<p class="pnote">Recalculating ${P.changedCount} day(s) — about half a minute.</p>` : st.busy === "s" ? `<p class="pnote">Saving…</p>` : `<p class="pnote dt-hint">${!P ? "Save first shows you exactly what changes." : st.reason.trim().length < 3 ? "Write the reason above to save." : "Ready — press Save."}</p>`}
       </div>`;
     edDirty = true;
     const changed = () => { st.preview = null; st.msg = ""; render(); };
@@ -2941,16 +2950,20 @@ function dutyForm(fb, box){
       q(".dt-def").onclick = () => { st.wk = ""; st.fs = ""; changed(); };
     }
     const ta = q(".dt-reason");
-    ta.oninput = () => { st.reason = ta.value; q(".dt-s").disabled = !(st.preview && st.reason.trim().length >= 3 && !st.busy); };
+    ta.oninput = () => { st.reason = ta.value; if(st.msg && st.reason.trim().length >= 3 && /reason/i.test(st.msg)){ st.msg = ""; const n = fb.querySelector(".notice"); if(n) n.remove(); } };
     q(".dt-x").onclick = close;
-    q(".dt-p").onclick = async () => {
-      if(isSet && !st.from){ st.msg = "Choose the date the new timing starts from."; render(); return; }
+    const preview = async () => {
+      if(isSet && !st.from){ st.msg = "Choose the date the new timing starts from."; render(); return false; }
       st.busy = "p"; st.msg = ""; render();
       const r = await api({ ...body(), preview: true }, 60000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not check. Try again."; st.preview = null; } else st.preview = r;
       render();
+      return !!(r && r.ok);
     };
+    q(".dt-p").onclick = preview;
     q(".dt-s").onclick = async () => {
+      if(st.reason.trim().length < 3){ st.msg = "Write the reason first (a few words), then press Save."; render(); fb.querySelector(".dt-reason").focus(); return; }
+      if(!st.preview){ if(await preview()){ st.msg = ""; const h = fb.querySelector(".pnote.dt-hint"); if(h) h.textContent = "👆 Check the changes above, then press Save again."; } return; }
       st.busy = "s"; st.msg = ""; render();
       const r = await api(body(), 150000); st.busy = false;
       if(!r || !r.ok){ st.msg = (r && r.error) || "Could not save — the connection timed out. Refresh the page to check whether it was saved."; render(); return; }
@@ -2967,3 +2980,105 @@ function dutyForm(fb, box){
   render();
 }
 const dutyDayTxt = x => !x ? "No record" : `${esc(x.status)}${x.final ? (x.ot ? ` · <b class="pos">+${fmtMin(x.ot)}</b>` : x.short ? ` · <b class="neg">short ${fmtMin(x.short)}</b>` : "") : ""}${x.late === "Y" ? " · late" : x.late ? ` · late (${esc(x.late.toLowerCase())})` : ""}${x.lateRelief ? ` · relief ${fmtMin(x.lateRelief)}` : ""}`;
+
+/* =========================================================
+   TIME PICKER — ghari wala (clock dial). Har input[type=time] khud isi se badal jata hai
+   (asal input chhupa rehta hai; value "HH:MM" + "change" event wese hi)
+   ========================================================= */
+const tpFmt = v => { if(!v) return ""; const [h, m] = v.split(":").map(Number); return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+const TP_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+function tpEnhance(root){
+  (root || document).querySelectorAll('input[type="time"]:not([data-tp])').forEach(inp => {
+    inp.dataset.tp = "1";
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "tp-btn" + (inp.className ? " " + inp.className.split(" ").map(c => "tp-for-" + c).join(" ") : "");
+    const paint = () => { b.innerHTML = `${TP_ICON}<span>${inp.value ? tpFmt(inp.value) : `<em>${esc(inp.dataset.empty || "Set time")}</em>`}</span>`; b.disabled = inp.disabled; };
+    paint();
+    b.onclick = () => tpOpen(inp);
+    inp.classList.add("tp-hidden"); inp.tabIndex = -1;
+    inp.after(b);
+    inp._tpPaint = paint;
+  });
+}
+function tpOpen(inp){
+  if(!inp || inp.disabled) return;
+  tpClose();
+  let [h, m] = (inp.value || inp.dataset.def || "x").split(":").map(Number);
+  if(isNaN(h)){ const d = new Date(Date.now() + ATT.TZ_OFFSET * 60000); h = d.getUTCHours(); m = Math.round(d.getUTCMinutes() / 5) * 5 % 60; }
+  if(isNaN(m)) m = 0;
+  let mode = "h";
+  const quick = inp.dataset.quick ? ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00"] : null;
+  const wrap = document.createElement("div");
+  wrap.className = "tp-layer";
+  wrap.innerHTML = `<div class="tp-back"></div><div class="tp-pop" role="dialog" aria-label="Choose a time">
+      <div class="tp-head">
+        <button type="button" class="tp-seg tp-h"></button><b>:</b><button type="button" class="tp-seg tp-m"></button>
+        <div class="tp-step"><button type="button" data-d="1" aria-label="One minute later">▲</button><button type="button" data-d="-1" aria-label="One minute earlier">▼</button></div>
+        <div class="tp-ampm"><button type="button" data-p="am">AM</button><button type="button" data-p="pm">PM</button></div>
+      </div>
+      <div class="tp-dial"><svg viewBox="0 0 240 240"><defs><linearGradient id="tpg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#4fe3b0"/><stop offset="1" stop-color="#7b6bff"/></linearGradient></defs>
+        <circle cx="120" cy="120" r="114" class="tp-face"/><g class="tp-ticks"></g><line class="tp-hand" x1="120" y1="120" x2="120" y2="30"/><circle cx="120" cy="120" r="5" class="tp-pin"/><circle class="tp-knob" r="19" cx="120" cy="30"/><g class="tp-nums"></g></svg></div>
+      <p class="tp-tip"></p>
+      ${quick ? `<div class="tp-quick">${quick.map(q => `<button type="button" data-q="${q}">${tpFmt(q).replace(":00", "")}</button>`).join("")}</div>` : ""}
+      ${inp.dataset.empty ? `<button type="button" class="tp-clear">↺ Use ${esc(inp.dataset.empty)}</button>` : ""}
+      <div class="tp-foot"><button type="button" class="tp-cancel">Cancel</button><button type="button" class="tp-ok">Set</button></div>
+    </div>`;
+  document.body.appendChild(wrap);
+  const pop = wrap.querySelector(".tp-pop"), svg = wrap.querySelector("svg"), q = c => wrap.querySelector(c);
+  const draw = () => {
+    const h12 = h % 12 || 12;
+    q(".tp-h").textContent = String(h12).padStart(2, "0"); q(".tp-m").textContent = String(m).padStart(2, "0");
+    q(".tp-h").classList.toggle("on", mode === "h"); q(".tp-m").classList.toggle("on", mode === "m");
+    q('[data-p="am"]').classList.toggle("on", h < 12); q('[data-p="pm"]').classList.toggle("on", h >= 12);
+    q(".tp-tip").textContent = mode === "h" ? "Pick the hour" : "Pick the minutes — drag for any minute";
+    const nums = mode === "h" ? [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] : [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+    const sel = mode === "h" ? h12 : m;
+    q(".tp-nums").innerHTML = nums.map((n, i) => { const a = i * 30 * Math.PI / 180, x = 120 + 90 * Math.sin(a), y = 120 - 90 * Math.cos(a);
+      return `<text x="${x.toFixed(1)}" y="${(y + 5).toFixed(1)}" class="${n === sel ? "on" : ""}">${mode === "h" ? n : String(n).padStart(2, "0")}</text>`; }).join("");
+    q(".tp-ticks").innerHTML = mode === "m" ? Array.from({ length: 60 }, (_, i) => { if(i % 5 === 0) return ""; const a = i * 6 * Math.PI / 180; return `<circle cx="${(120 + 108 * Math.sin(a)).toFixed(1)}" cy="${(120 - 108 * Math.cos(a)).toFixed(1)}" r="1.3"/>`; }).join("") : "";
+    const ang = (mode === "h" ? h12 * 30 : m * 6) * Math.PI / 180, kx = 120 + 90 * Math.sin(ang), ky = 120 - 90 * Math.cos(ang);
+    q(".tp-hand").setAttribute("x2", kx.toFixed(1)); q(".tp-hand").setAttribute("y2", ky.toFixed(1));
+    q(".tp-knob").setAttribute("cx", kx.toFixed(1)); q(".tp-knob").setAttribute("cy", ky.toFixed(1));
+    q(".tp-knob").classList.toggle("dot", mode === "m" && m % 5 !== 0);
+    q(".tp-ok").textContent = "Set " + tpFmt(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+  };
+  const fromPoint = e => {
+    const r = svg.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+    let a = Math.atan2(x, -y) * 180 / Math.PI; if(a < 0) a += 360;
+    if(mode === "h"){ let v = Math.round(a / 30) % 12; if(v === 0) v = 12; const pm = h >= 12; h = (v % 12) + (pm ? 12 : 0); }
+    else m = Math.round(a / 6) % 60;
+    draw();
+  };
+  let dragging = false;
+  svg.addEventListener("pointerdown", e => { dragging = true; svg.setPointerCapture(e.pointerId); fromPoint(e); e.preventDefault(); });
+  svg.addEventListener("pointermove", e => { if(dragging) fromPoint(e); });
+  svg.addEventListener("pointerup", () => { if(!dragging) return; dragging = false; if(mode === "h"){ mode = "m"; setTimeout(draw, 120); } });
+  q(".tp-h").onclick = () => { mode = "h"; draw(); };
+  q(".tp-m").onclick = () => { mode = "m"; draw(); };
+  q('[data-p="am"]').onclick = () => { if(h >= 12) h -= 12; draw(); };
+  q('[data-p="pm"]').onclick = () => { if(h < 12) h += 12; draw(); };
+  wrap.querySelectorAll(".tp-step button").forEach(b => b.onclick = () => { let t = h * 60 + m + Number(b.dataset.d); t = (t + 1440) % 1440; h = Math.floor(t / 60); m = t % 60; mode = "m"; draw(); });
+  wrap.querySelectorAll(".tp-quick [data-q]").forEach(b => b.onclick = () => { [h, m] = b.dataset.q.split(":").map(Number); commit(); });
+  const commit = v => {
+    inp.value = v === "" ? "" : `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    tpClose(); if(inp._tpPaint) inp._tpPaint();
+    inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  q(".tp-ok").onclick = () => commit();
+  q(".tp-cancel").onclick = tpClose; q(".tp-back").onclick = tpClose;
+  const cl = q(".tp-clear"); if(cl) cl.onclick = () => commit("");
+  wrap._key = e => { if(e.key === "Escape") tpClose(); if(e.key === "Enter") commit(); };
+  document.addEventListener("keydown", wrap._key);
+  // jagah: desktop par field ke neeche, phone par neeche se sheet
+  const btn = inp.nextElementSibling && inp.nextElementSibling.classList.contains("tp-btn") ? inp.nextElementSibling : inp;
+  draw();
+  if(window.innerWidth > 600 && window.innerHeight > 560){
+    const r = btn.getBoundingClientRect(), pw = 300, ph = pop.offsetHeight || 520, H = window.innerHeight;
+    let left = Math.min(Math.max(8, r.left), window.innerWidth - pw - 8), top = r.bottom + 8;
+    if(top + ph > H - 8) top = r.top - ph - 8 >= 8 ? r.top - ph - 8 : Math.max(8, H - ph - 8);   // neeche jagah nahi: upar, warna screen ke andar
+    pop.style.left = left + "px"; pop.style.top = top + "px";
+  } else wrap.classList.add("sheet");
+  requestAnimationFrame(() => wrap.classList.add("in"));
+}
+function tpClose(){ document.querySelectorAll(".tp-layer").forEach(w => { if(w._key) document.removeEventListener("keydown", w._key); w.remove(); }); }
+new MutationObserver(() => tpEnhance(document)).observe(document.documentElement, { childList: true, subtree: true });
